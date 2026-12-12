@@ -16,8 +16,14 @@ Daily-wage and skilled workers (electricians, plumbers, cooks, cleaners, masons�
 
 **For workers**
 - Create a profile: sector, skills, expected wage, experience, languages, work location
-- Get booking requests instantly and accept or decline them
-- See upcoming confirmed jobs and confirmed earnings
+- Get booking requests instantly and accept, decline or **send a counter-offer**
+- See upcoming work, total earnings, rating and reviews
+
+**After a booking is confirmed**
+- Both sides get **Call** and **WhatsApp** buttons (phone numbers stay private until then)
+- The customer marks the job done and gives a **1–5 star rating and review**, which updates the worker's rating
+
+**Installable:** add NearHire to your phone's home screen like a normal app.
 
 ## How it works
 | Part | Technology |
@@ -45,7 +51,7 @@ prototype/              first clickable prototype (demo data only)
 
 ## Run it yourself
 1. Create a free project at supabase.com.
-2. In Supabase → SQL Editor, run `app/setup.sql`, then `app/fix-permissions.sql`.
+2. In Supabase → SQL Editor, run `app/setup.sql`, then `app/fix-permissions.sql`, then `app/upgrade-1.sql`.
 3. In Authentication → Sign In / Providers → Email, turn off "Confirm email".
 4. Put your Project URL and publishable (anon) key in `app/config.js`.
 5. Open `app/index.html` in a browser, or drag the `app` folder onto https://app.netlify.com/drop.
@@ -53,8 +59,6 @@ prototype/              first clickable prototype (demo data only)
 Leave `config.js` empty to run in **demo mode** (data stays in your browser, with ready-made demo logins).
 
 ## Roadmap
-- Wage negotiation (counter-offers)
-- Job completion with ratings and reviews
 - Telugu / Hindi interface
 - Worker availability calendar
 - Payments held until the job is done, and worker ID verification

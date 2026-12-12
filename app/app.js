@@ -12,7 +12,10 @@ const sb = LIVE ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_AN
 const HOME = { lat: 17.4486, lng: 78.3908, name: 'Madhapur, Hyderabad (demo area)' };
 const SECTORS = { Electrician:'#ffd23f', Plumber:'#7cc6fe', Carpenter:'#e0a46a', Painter:'#f497c4', Mason:'#c9c2b6', Cleaning:'#9be7c4', Gardener:'#b5e48c', 'AC technician':'#a0c4ff', Driver:'#ffb38a', Cook:'#ffd6a5', Welder:'#d0b8ff' };
 const SLOTS = [ {id:'morning',n:'Morning',t:'8 am–12 pm'}, {id:'afternoon',n:'Afternoon',t:'12–4 pm'}, {id:'evening',n:'Evening',t:'4–8 pm'} ];
-const ACTIVE = b => b.status === 'pending' || b.status === 'accepted';
+// Bookings that still hold the slot: new request, counter-offer, or confirmed
+const ACTIVE = b => b.status === 'pending' || b.status === 'countered' || b.status === 'accepted';
+// Keep the last 10 digits of a phone number (Indian mobile)
+const tel10 = p => String(p || '').replace(/\D/g, '').slice(-10);
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -37,7 +40,7 @@ const km = (a, b) => {
   return 2 * 6371 * Math.asin(Math.sqrt(h));
 };
 
-let toastT;
+let toastT, installEvt = null;
 const toast = m => { const t = $('toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(toastT); toastT = setTimeout(() => t.style.display = 'none', 3500); };
 
 /* ---------------- 2. Sample workers (same as setup.sql) ---------------- */
@@ -70,12 +73,12 @@ SEED.forEach(a => { SKILLS[a[1]] = [...new Set([...(SKILLS[a[1]] || []), ...a[2]
 const place = (d, i) => ({ lat: HOME.lat + d / 111 * Math.sin(i * 2.4), lng: HOME.lng + d / (111 * Math.cos(HOME.lat * Math.PI / 180)) * Math.cos(i * 2.4) });
 
 /* ---------------- 3. Demo storage (used when Supabase is not configured) ---------------- */
-const DK = 'nearhire.demo.v1', SK = 'nearhire.session';
+const DK = 'nearhire.demo.v2', SK = 'nearhire.session';
 let cache = null, memSess = '';
 function seedDemo() {
   return {
-    users: [ { id:'u-priya', email:'priya@demo.in', pw:'demo123', name:'Priya', role:'customer' },
-             { id:'u-suresh', email:'suresh@demo.in', pw:'demo123', name:'Suresh Yadav', role:'worker' } ],
+    users: [ { id:'u-priya', email:'priya@demo.in', pw:'demo123', name:'Priya', role:'customer', phone:'9876555501' },
+             { id:'u-suresh', email:'suresh@demo.in', pw:'demo123', name:'Suresh Yadav', role:'worker', phone:'9876555502' } ],
     workers: SEED.map((a, i) => ({ id:'w' + i, user_id: i == 2 ? 'u-suresh' : null, name:a[0], sector:a[1], skills:a[2], rate:a[3], ...place(a[4], i), rating:a[5], jobs:a[6], experience:a[7], languages:a[8], verified: i % 3 != 1 })),
     bookings: []
   };
@@ -102,19 +105,46 @@ const api = {
     const u = db().users.find(x => x.id == getSess());
     return u ? { id:u.id, name:u.name, role:u.role, email:u.email } : null;
   },
-  async signUp({ name, email, pw, role }) {
+  async signUp({ name, email, pw, role, phone }) {
     if (LIVE) {
       const { data, error } = await sb.auth.signUp({ email, password: pw });
       if (error) throw error;
       if (!data.session) throw new Error('Account created, but Supabase is asking for email confirmation. In Supabase go to Authentication → Sign In / Providers → Email, turn OFF "Confirm email", then log in.');
       const { error: e2 } = await sb.from('profiles').insert({ id: data.user.id, name, role });
       if (e2) throw e2;
+      try { await api.savePhone(phone, { id: data.user.id }); } catch (e) {}
       return;
     }
     const d = db();
     if (d.users.some(u => u.email == email)) throw new Error('That email is already registered. Log in instead.');
     const id = 'u' + Date.now();
-    d.users.push({ id, email, pw, name, role }); commit(d); setSess(id);
+    d.users.push({ id, email, pw, name, role, phone }); commit(d); setSess(id);
+  },
+  // My own phone number (private; only shared with the other person after a booking is confirmed)
+  async myPhone(me) {
+    if (LIVE) { const { data } = await sb.from('phones').select('phone').eq('user_id', me.id).maybeSingle(); return data ? data.phone : ''; }
+    const u = db().users.find(x => x.id == me.id); return (u && u.phone) || '';
+  },
+  async savePhone(phone, me) {
+    if (LIVE) { const { error } = await sb.from('phones').upsert({ user_id: me.id, phone }); if (error) throw error; return; }
+    const d = db(), u = d.users.find(x => x.id == me.id); if (u) { u.phone = phone; commit(d); }
+  },
+  // The other person's phone for a confirmed booking (empty if not allowed)
+  async contact(b, me) {
+    if (LIVE) { const { data } = await sb.rpc('booking_contact', { bid: b.id }); return data || ''; }
+    if (b.status != 'accepted' && b.status != 'completed') return '';
+    const d = db(), w = d.workers.find(x => x.id == b.worker_id);
+    const other = d.users.find(u => u.id == (b.customer_id == me.id ? w && w.user_id : b.customer_id));
+    return (other && other.phone) || '';
+  },
+  // Customer marks the job done and rates the worker (1-5 stars)
+  async rate(id, stars, review) {
+    if (LIVE) { const { error } = await sb.rpc('rate_booking', { bid: id, s: stars, r: review }); if (error) throw error; return; }
+    const d = db(), b = d.bookings.find(x => x.id == id); if (!b || b.status != 'accepted') throw new Error('Only a confirmed booking can be rated.');
+    Object.assign(b, { status: 'completed', stars, review: review.slice(0, 300) });
+    const w = d.workers.find(x => x.id == b.worker_id);
+    if (w) { w.rating = Math.round(((w.rating || 0) * (w.jobs || 0) + stars) / ((w.jobs || 0) + 1) * 10) / 10; w.jobs = (w.jobs || 0) + 1; }
+    commit(d);
   },
   async signIn(email, pw) {
     if (LIVE) { const { error } = await sb.auth.signInWithPassword({ email, password: pw }); if (error) throw error; return; }
@@ -162,10 +192,11 @@ const api = {
     d.bookings.push({ ...b, id:'b' + Date.now(), customer_id:me.id, status:'pending', created_at:new Date().toISOString() });
     commit(d);
   },
-  async setStatus(id, status) {
-    if (LIVE) { const { error } = await sb.from('bookings').update({ status }).eq('id', id); if (error) throw error; return; }
+  // Change a booking: e.g. { status:'accepted' } or { status:'countered', counter_offer:260 }
+  async update(id, fields) {
+    if (LIVE) { const { error } = await sb.from('bookings').update(fields).eq('id', id); if (error) throw error; return; }
     const d = db(), b = d.bookings.find(x => x.id == id);
-    if (b) { b.status = status; commit(d); }
+    if (b) { Object.assign(b, fields); commit(d); }
   },
   // Call cb whenever bookings change (another phone / another window)
   listen(cb) {
@@ -179,7 +210,8 @@ const st = {
   me:null, view:'auth', am:'in', workers:[], bk:[], taken:[], busy:false,
   q:'', sec:new Set(), wage:700, dist:10, date:DAYS[0].key, slot:'afternoon', onlyFree:true, sort:'dist', hl:null,
   here:{ lat:HOME.lat, lng:HOME.lng }, hereName:HOME.name,
-  wLoc:null
+  wLoc:null,
+  myPhone:'', contacts:{}, counterFor:null, rateFor:null, stars:5
 };
 const myWorker = () => st.me && st.workers.find(w => w.user_id == st.me.id);
 const workerById = id => st.workers.find(w => w.id == id);
@@ -189,6 +221,10 @@ async function refresh() {
   try {
     const [w, b, t] = await Promise.all([api.workers(), st.me ? api.bookings(st.me) : [], api.taken()]);
     st.workers = w; st.bk = b; st.taken = t;
+    // Phone numbers for confirmed bookings (for the Call / WhatsApp buttons)
+    const need = b.filter(x => x.status == 'accepted' || x.status == 'completed');
+    const phones = await Promise.all(need.map(x => api.contact(x, st.me).catch(() => '')));
+    st.contacts = {}; need.forEach((x, i) => { if (phones[i]) st.contacts[x.id] = phones[i]; });
   } catch (e) { toast('Could not load data: ' + msg(e)); }
   render();
 }
@@ -202,14 +238,14 @@ function render() {
 }
 
 function renderNav() {
-  const me = st.me, n = $('nav');
-  if (!me) { n.innerHTML = ''; return; }
+  const me = st.me, n = $('nav'), inst = installEvt ? `<button data-act="install">Install app</button>` : '';
+  if (!me) { n.innerHTML = inst; return; }
   const items = me.role == 'worker'
     ? [['jobs', 'Job requests' + cnt(st.bk.filter(b => b.status == 'pending').length)], ['profile', 'My profile']]
-    : [['find', 'Find workers'], ['mine', 'My bookings' + cnt(st.bk.filter(ACTIVE).length)]];
+    : [['find', 'Find workers'], ['mine', 'My bookings' + cnt(st.bk.filter(b => b.status == 'countered' || b.status == 'accepted').length)]];
   n.innerHTML = `<span class="who">${esc(me.name)} · ${me.role}</span>` +
     items.map(([k, t]) => `<button data-go="${k}" aria-pressed="${st.view == k}">${t}</button>`).join('') +
-    `<button data-act="logout">Log out</button>`;
+    inst + `<button data-act="logout">Log out</button>`;
 }
 const cnt = n => n ? ` (${n})` : '';
 
@@ -220,7 +256,8 @@ function vAuth() {
   <main class="one"><div class="box auth">
     <div class="seg"><button data-am="in" aria-pressed="${!up}">Log in</button><button data-am="up" aria-pressed="${up}">Sign up</button></div>
     <form id="af">
-      ${up ? `<label for="aName">Your name</label><input id="aName" class="f" required autocomplete="name">` : ''}
+      ${up ? `<label for="aName">Your name</label><input id="aName" class="f" required autocomplete="name">
+        <label for="aPhone">Mobile number <span class="note">(shared only after a booking is confirmed)</span></label><input id="aPhone" class="f" type="tel" inputmode="tel" required autocomplete="tel" placeholder="98765 43210">` : ''}
       <label for="aEmail">Email</label><input id="aEmail" class="f" type="email" required autocomplete="email">
       <label for="aPw">Password</label><input id="aPw" class="f" type="password" minlength="6" required autocomplete="${up ? 'new-password' : 'current-password'}">
       ${up ? `<label>I want to</label><div class="roles">
@@ -317,39 +354,88 @@ function drawRadar() {
   svg.innerHTML = s;
 }
 
+// Call + WhatsApp buttons, shown only for confirmed bookings
+function contactBtns(b) {
+  const p = tel10(st.contacts[b.id]);
+  if (p.length != 10) return `<span class="note" style="margin:0">Phone number not added yet</span>`;
+  return `<a class="btn k" href="tel:+91${p}">Call ${p.slice(0, 5)} ${p.slice(5)}</a><a class="btn g" href="https://wa.me/91${p}" target="_blank" rel="noopener">WhatsApp</a>`;
+}
+const starText = n => '★'.repeat(n) + '☆'.repeat(5 - n);
+
 function bookingRow(b, side) {
-  const w = workerById(b.worker_id) || { name:'Worker', sector:'' }, s = slotOf(b.slot);
+  const w = workerById(b.worker_id) || { name:'Worker', sector:'' }, s = slotOf(b.slot), id = esc(b.id);
+  const first = String(side == 'customer' ? w.name : (b.customer_name || 'Customer')).split(' ')[0];
   const who = side == 'customer' ? `<b>${esc(w.name)}</b> · ${esc(w.sector)}` : `<b>${esc(b.customer_name || 'Customer')}</b>`;
-  let btns = '';
-  if (side == 'worker' && b.status == 'pending') btns = `<button class="btn" data-st="accepted" data-id="${esc(b.id)}">Accept</button><button class="btn g" data-st="declined" data-id="${esc(b.id)}">Decline</button>`;
-  else if (ACTIVE(b)) btns = `<button class="btn g" data-st="cancelled" data-id="${esc(b.id)}">Cancel</button>`;
-  const lbl = { pending: side == 'worker' ? 'New request' : 'Waiting for worker', accepted:'Confirmed', declined:'Declined', cancelled:'Cancelled' }[b.status] || b.status;
-  return `<div class="bk"><div>${who} · ${esc(b.skill || '')}<br>
-    <span class="note" style="font-size:15px">${esc(dayLabel(b.date))}, ${s.n} ${s.t} · ${esc(b.hours)} h at ₹${esc(b.offer)}/hr = <b>₹${(+b.hours) * (+b.offer)}</b>${side == 'worker' && w.rate && b.offer < w.rate ? ` (your rate ₹${esc(w.rate)})` : ''}</span>
-    ${b.note ? `<br><span class="note">“${esc(b.note)}”</span>` : ''}</div>
+  const rate = b.status == 'countered' ? +b.counter_offer : +b.offer;
+  const priceTxt = b.status == 'countered'
+    ? `<s>₹${esc(b.offer)}</s> → <b>₹${esc(b.counter_offer)}/hr</b>`
+    : `₹${esc(b.offer)}/hr`;
+  const cancel = `<button class="btn g" data-st="cancelled" data-id="${id}">Cancel</button>`;
+  let btns = '', more = '';
+
+  if (side == 'worker') {
+    if (b.status == 'pending') btns = `<button class="btn" data-st="accepted" data-id="${id}">Accept</button><button class="btn g" data-counter="${id}">Counter-offer</button><button class="btn g" data-st="declined" data-id="${id}">Decline</button>`;
+    else if (b.status == 'countered') btns = `<span class="note" style="margin:0">Waiting for ${esc(first)} to reply</span>`;
+    else if (b.status == 'accepted') btns = contactBtns(b) + cancel;
+  } else {
+    if (b.status == 'pending') btns = cancel;
+    else if (b.status == 'countered') btns = `<button class="btn" data-acceptco="${id}">Accept ₹${esc(b.counter_offer)}/hr</button><button class="btn g" data-st="cancelled" data-id="${id}">Decline</button>`;
+    else if (b.status == 'accepted') btns = contactBtns(b) + `<button class="btn" data-rate="${id}">Job done? Rate ${esc(first)}</button>` + cancel;
+  }
+  if (b.status == 'completed') more = `<p class="rated"><span class="stars">${starText(+b.stars || 0)}</span>${b.review ? ` “${esc(b.review)}”` : ''}</p>`;
+
+  // Worker typing a counter-offer
+  if (side == 'worker' && st.counterFor == b.id) more = `<div class="inline">
+      <label for="co-${id}">Your price (₹ / hour)</label>
+      <div class="quick"><input id="co-${id}" class="f" style="max-width:160px" type="number" min="50" step="10" value="${esc(Math.max(w.rate || 0, b.offer))}">
+      <button class="btn" data-cosend="${id}">Send counter-offer</button><button class="btn g" data-act="closeform">Back</button></div></div>`;
+  // Customer rating the job
+  if (side == 'customer' && st.rateFor == b.id) more = `<div class="inline">
+      <label>How was ${esc(first)}'s work?</label>
+      <div class="quick">${[1, 2, 3, 4, 5].map(n => `<button class="star" data-star="${n}" aria-label="${n} star${n > 1 ? 's' : ''}" aria-pressed="${n <= st.stars}">★</button>`).join('')}</div>
+      <label for="rv-${id}">Review (optional)</label><textarea id="rv-${id}" class="f" rows="2" maxlength="300" placeholder="On time, fixed the leak quickly…"></textarea>
+      <div class="quick"><button class="btn" data-ratesend="${id}">Submit rating</button><button class="btn g" data-act="closeform">Back</button></div></div>`;
+
+  const lbl = {
+    pending: side == 'worker' ? 'New request' : 'Waiting for worker',
+    countered: side == 'worker' ? 'Counter-offer sent' : 'Counter-offer',
+    accepted:'Confirmed', completed:'Completed', declined:'Declined', cancelled:'Cancelled'
+  }[b.status] || b.status;
+  return `<div class="bk"><div class="bkm">${who} · ${esc(b.skill || '')}<br>
+    <span class="note" style="font-size:15px">${esc(dayLabel(b.date))}, ${s.n} ${s.t} · ${esc(b.hours)} h at ${priceTxt} = <b>₹${(+b.hours) * rate}</b>${side == 'worker' && b.status == 'pending' && w.rate && b.offer < w.rate ? ` (your rate ₹${esc(w.rate)})` : ''}</span>
+    ${b.note ? `<br><span class="note">“${esc(b.note)}”</span>` : ''}${more}</div>
     <div class="r"><span class="st ${esc(b.status)}">${esc(lbl)}</span>${btns}</div></div>`;
 }
 const byWhen = (a, b) => (a.date + SLOTS.findIndex(s => s.id == a.slot)).localeCompare(b.date + SLOTS.findIndex(s => s.id == b.slot));
 
 function vMine() {
-  const L = [...st.bk].sort(byWhen), act = L.filter(ACTIVE), old = L.filter(b => !ACTIVE(b));
+  const L = [...st.bk].sort(byWhen), act = L.filter(ACTIVE), done = L.filter(b => b.status == 'completed'), old = L.filter(b => b.status == 'declined' || b.status == 'cancelled');
   return `<main class="one"><section>
     <div class="bar"><h2>My bookings</h2><button class="btn" data-go="find">Book a worker</button></div>
     <div class="list">${act.length ? act.map(b => bookingRow(b, 'customer')).join('') : `<div class="empty"><b>No upcoming bookings.</b><br>Find a worker and send a booking request.</div>`}</div>
-    ${old.length ? `<h3 class="sec">Past and cancelled</h3><div class="list">${old.map(b => bookingRow(b, 'customer')).join('')}</div>` : ''}
+    ${done.length ? `<h3 class="sec">Completed jobs</h3><div class="list">${done.map(b => bookingRow(b, 'customer')).join('')}</div>` : ''}
+    ${old.length ? `<h3 class="sec">Declined and cancelled</h3><div class="list">${old.map(b => bookingRow(b, 'customer')).join('')}</div>` : ''}
   </section></main>`;
 }
 
 function vJobs() {
   const w = myWorker();
   if (!w) return `<main class="one"><div class="empty"><b>Set up your worker profile first</b><br>Customers can only find you once you add your skills and rate.<br><br><button class="btn" data-go="profile">Create my profile</button></div></main>`;
-  const L = [...st.bk].sort(byWhen), pend = L.filter(b => b.status == 'pending'), up = L.filter(b => b.status == 'accepted'), old = L.filter(b => !ACTIVE(b));
-  const earn = up.reduce((s, b) => s + b.hours * b.offer, 0);
+  const L = [...st.bk].sort(byWhen), by = s => L.filter(b => b.status == s);
+  const pend = by('pending'), co = by('countered'), up = by('accepted'), done = by('completed'), old = L.filter(b => b.status == 'declined' || b.status == 'cancelled');
+  const sum = a => a.reduce((s, b) => s + b.hours * b.offer, 0);
   return `<main class="one"><section>
-    <div class="bar"><h2>Job requests</h2><span class="note" style="margin:0">Confirmed work: <b>₹${earn}</b></span></div>
+    <div class="stats">
+      <div><b>₹${sum(up)}</b><span>Upcoming confirmed work</span></div>
+      <div><b>₹${sum(done)}</b><span>Earned on NearHire</span></div>
+      <div><b>${w.jobs ? '★ ' + esc(w.rating) : 'New'}</b><span>${esc(w.jobs || 0)} rated jobs</span></div>
+    </div>
+    <div class="bar"><h2>Job requests</h2></div>
     <div class="list">${pend.length ? pend.map(b => bookingRow(b, 'worker')).join('') : `<div class="empty">No new requests right now. They appear here instantly.</div>`}</div>
+    ${co.length ? `<h3 class="sec">Waiting for the customer</h3><div class="list">${co.map(b => bookingRow(b, 'worker')).join('')}</div>` : ''}
     <h3 class="sec">Upcoming confirmed jobs</h3>
     <div class="list">${up.length ? up.map(b => bookingRow(b, 'worker')).join('') : `<div class="empty">Nothing confirmed yet.</div>`}</div>
+    ${done.length ? `<h3 class="sec">Completed jobs and reviews</h3><div class="list">${done.map(b => bookingRow(b, 'worker')).join('')}</div>` : ''}
     ${old.length ? `<h3 class="sec">Declined and cancelled</h3><div class="list">${old.map(b => bookingRow(b, 'worker')).join('')}</div>` : ''}
   </section></main>`;
 }
@@ -370,6 +456,7 @@ function vProfile() {
         <div><label for="pExp">Experience (years)</label><input id="pExp" class="f" type="number" min="0" max="60" value="${esc(w.experience)}"></div>
       </div>
       <label for="pLang">Languages</label><input id="pLang" class="f" placeholder="Telugu, Hindi" value="${esc(w.languages)}">
+      <label for="pPhone">Mobile number <span class="note">(customers see it only after you accept)</span></label><input id="pPhone" class="f" type="tel" inputmode="tel" required placeholder="98765 43210" value="${esc(st.myPhone)}">
       <label>Work location</label>
       <p style="margin:0">${loc ? 'Set (' + loc.lat.toFixed(4) + ', ' + loc.lng.toFixed(4) + ')' : 'Not set yet'}</p>
       <div class="quick"><button type="button" class="btn g" data-act="wgps">Use my current location</button><button type="button" class="btn g" data-act="wdemo">Use demo area</button></div>
@@ -387,7 +474,7 @@ function openBook(id) {
   $('bSub').textContent = `${cur.sector} · ${cur.dist ?? ''} km away · asks ₹${cur.rate}/hr`;
   $('bDate').innerHTML = DAYS.map(d => `<option value="${d.key}"${d.key == st.date ? ' selected' : ''}>${d.label}</option>`).join('');
   $('bSkill').innerHTML = (cur.skills || []).map(s => `<option>${esc(s)}</option>`).join('') || '<option>General work</option>';
-  $('bOffer').value = Math.min(cur.rate, st.wage); $('bNote').value = '';
+  $('bOffer').value = Math.min(cur.rate, st.wage); $('bNote').value = ''; $('bPhone').value = st.myPhone || '';
   fillSlots(st.slot); upd(); $('dlg').showModal();
 }
 function fillSlots(pref) {
@@ -420,10 +507,33 @@ document.addEventListener('click', async e => {
   if (d.w) { st.hl = d.w; render(); const c = $('c-' + d.w); if (c) c.scrollIntoView({ block:'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); return; }
   if (d.demo) { await api.signIn(d.demo + '@demo.in', 'demo123'); return boot(); }
   if (d.st) {
-    if (d.st == 'cancelled' && !t.dataset.sure) { t.dataset.sure = '1'; t.textContent = 'Tap again to cancel'; return; }
-    try { await api.setStatus(d.id, d.st); toast({ accepted:'Job accepted. The customer can see it now.', declined:'Request declined', cancelled:'Booking cancelled' }[d.st]); } catch (err) { toast(msg(err)); }
+    if (d.st == 'cancelled' && !t.dataset.sure) { t.dataset.sure = '1'; t.textContent = 'Tap again to confirm'; return; }
+    try { await api.update(d.id, { status: d.st }); toast({ accepted:'Job accepted. The customer can see it now.', declined:'Request declined', cancelled:'Booking cancelled' }[d.st]); } catch (err) { toast(msg(err)); }
     return refresh();
   }
+  // Worker: open the counter-offer box / send it
+  if (d.counter) { st.counterFor = d.counter; st.rateFor = null; return render(); }
+  if (d.cosend) {
+    const v = +($('co-' + d.cosend) || {}).value;
+    if (!(v >= 50)) return toast('Enter a price of at least ₹50 per hour.');
+    try { await api.update(d.cosend, { status:'countered', counter_offer: v }); st.counterFor = null; toast(`Counter-offer of ₹${v}/hr sent`); } catch (err) { toast(msg(err)); }
+    return refresh();
+  }
+  // Customer: accept the worker's counter-offer
+  if (d.acceptco) {
+    const b = st.bk.find(x => x.id == d.acceptco); if (!b) return;
+    try { await api.update(b.id, { status:'accepted', offer: b.counter_offer }); toast(`Booked at ₹${b.counter_offer}/hr`); } catch (err) { toast(msg(err)); }
+    return refresh();
+  }
+  // Customer: rate a finished job
+  if (d.rate) { st.rateFor = d.rate; st.counterFor = null; st.stars = 5; return render(); }
+  if (d.star) { st.stars = +d.star; document.querySelectorAll('[data-star]').forEach(x => x.setAttribute('aria-pressed', +x.dataset.star <= st.stars)); return; }
+  if (d.ratesend) {
+    try { await api.rate(d.ratesend, st.stars, (($('rv-' + d.ratesend) || {}).value || '').trim()); st.rateFor = null; toast('Thanks! Your rating is saved.'); } catch (err) { toast(msg(err)); }
+    return refresh();
+  }
+  if (d.act == 'closeform') { st.counterFor = st.rateFor = null; return render(); }
+  if (d.act == 'install' && installEvt) { installEvt.prompt(); installEvt.userChoice.finally(() => { installEvt = null; renderNav(); }); return; }
   if (d.act == 'logout') { await api.signOut(); st.me = null; st.view = 'auth'; return refresh(); }
   if (d.act == 'home') { st.here = { lat:HOME.lat, lng:HOME.lng }; st.hereName = HOME.name; return render(); }
   if (d.act == 'gps' || d.act == 'wgps') {
@@ -454,7 +564,7 @@ document.addEventListener('change', e => {
   if (id == 'pSec') { st.pSec = e.target.value; keepProfileInputs(); }
 });
 function keepProfileInputs() {
-  const keep = ['pName', 'pRate', 'pExp', 'pLang', 'pExtra'].map(i => [i, $(i).value]);
+  const keep = ['pName', 'pRate', 'pExp', 'pLang', 'pExtra', 'pPhone'].map(i => [i, $(i).value]);
   render(); keep.forEach(([i, v]) => { $(i).value = v; });
 }
 
@@ -464,7 +574,11 @@ document.addEventListener('submit', async e => {
     const err = $('aErr'); err.textContent = '';
     try {
       const email = $('aEmail').value.trim().toLowerCase(), pw = $('aPw').value;
-      if (st.am == 'up') await api.signUp({ name: $('aName').value.trim(), email, pw, role: document.querySelector('input[name=role]:checked').value });
+      if (st.am == 'up') {
+        const phone = tel10($('aPhone').value);
+        if (phone.length != 10) throw new Error('Enter a 10-digit mobile number.');
+        await api.signUp({ name: $('aName').value.trim(), email, pw, phone, role: document.querySelector('input[name=role]:checked').value });
+      }
       else await api.signIn(email, pw);
       await boot();
     } catch (x) { err.textContent = msg(x); }
@@ -475,7 +589,10 @@ document.addEventListener('submit', async e => {
     if (!loc) { err.textContent = 'Set your work location so nearby customers can find you.'; return; }
     const skills = [...document.querySelectorAll('input[name=sk]:checked')].map(c => c.value).concat($('pExtra').value.split(',').map(s => s.trim()).filter(Boolean));
     if (!skills.length) { err.textContent = 'Pick at least one skill.'; return; }
+    const phone = tel10($('pPhone').value);
+    if (phone.length != 10) { err.textContent = 'Enter a 10-digit mobile number.'; return; }
     try {
+      if (phone != tel10(st.myPhone)) { await api.savePhone(phone, st.me); st.myPhone = phone; }
       await api.saveWorker({ id: old && old.id, name: $('pName').value.trim(), sector: $('pSec').value, skills, rate: +$('pRate').value, experience: +$('pExp').value || 0, languages: $('pLang').value.trim(), lat: loc.lat, lng: loc.lng }, st.me);
       st.wLoc = null; st.pSec = null; toast('Profile saved. Customers nearby can now book you.');
       st.view = 'jobs'; await refresh();
@@ -484,8 +601,11 @@ document.addEventListener('submit', async e => {
   if (e.target.id == 'bf') {
     if ($('bOk').disabled) return;
     const b = { worker_id: cur.id, date: $('bDate').value, slot: $('bSlot').value, hours: +$('bHrs').value, offer: +$('bOffer').value, skill: $('bSkill').value, note: $('bNote').value.trim().slice(0, 200), customer_name: st.me.name };
+    const phone = tel10($('bPhone').value);
+    if (phone.length != 10) { $('bWarn').textContent = 'Enter your 10-digit mobile number so the worker can reach you.'; return; }
     $('bOk').disabled = true;
     try {
+      if (phone != tel10(st.myPhone)) { try { await api.savePhone(phone, st.me); st.myPhone = phone; } catch (x) {} }
       await api.book(b, st.me);
       $('dlg').close();
       toast(`Request sent to ${cur.name}. You'll see it here when they accept.`);
@@ -498,32 +618,48 @@ document.addEventListener('submit', async e => {
 $('bX').onclick = $('bCancel').onclick = () => $('dlg').close();
 
 /* ---------------- 9. Live updates: show a popup when something changes ---------------- */
+const formOpen = () => st.counterFor || st.rateFor;
 api.listen(async () => {
-  if (!st.me) return;
+  if (!st.me || formOpen()) return;
   const before = Object.fromEntries(st.bk.map(b => [b.id, b.status]));
   const dlgOpen = $('dlg').open;
   await refresh();
   if (dlgOpen && cur) { fillSlots($('bSlot').value); upd(); }
   st.bk.forEach(b => {
-    if (st.me.role == 'worker' && !before[b.id] && b.status == 'pending') toast(`New request from ${b.customer_name || 'a customer'}!`);
-    if (st.me.role == 'customer' && before[b.id] && before[b.id] != b.status) toast(`${(workerById(b.worker_id) || {}).name || 'Worker'} ${b.status} your booking`);
+    const was = before[b.id], wn = (workerById(b.worker_id) || {}).name || 'The worker', cn = b.customer_name || 'The customer';
+    if (st.me.role == 'worker') {
+      if (!was && b.status == 'pending') toast(`New request from ${cn}!`);
+      else if (was == 'countered' && b.status == 'accepted') toast(`${cn} accepted your price of ₹${b.offer}/hr`);
+      else if (was && was != b.status && b.status == 'cancelled') toast(`${cn} cancelled the booking`);
+      else if (was && was != b.status && b.status == 'completed') toast(`${cn} rated you ${b.stars} ★`);
+    } else if (was && was != b.status) {
+      toast({ countered:`${wn} sent a counter-offer: ₹${b.counter_offer}/hr`, accepted:`${wn} accepted your booking!`, declined:`${wn} declined your request`, cancelled:`${wn} cancelled the booking` }[b.status] || `${wn} updated your booking`);
+    }
   });
 });
 
 // When you come back to this window, reload workers/bookings so new sign-ups show up
 let lastFocus = 0;
 addEventListener('focus', () => {
-  if (!st.me || $('dlg').open || st.view == 'profile' || Date.now() - lastFocus < 3000) return;
+  if (!st.me || $('dlg').open || st.view == 'profile' || formOpen() || Date.now() - lastFocus < 3000) return;
   lastFocus = Date.now(); refresh();
 });
 
 /* ---------------- 10. Start ---------------- */
 async function boot() {
   try { st.me = await api.me(); } catch (e) { st.me = null; }
+  st.myPhone = ''; st.counterFor = st.rateFor = null;
+  if (st.me) { try { st.myPhone = await api.myPhone(st.me); } catch (e) {} }
   st.view = !st.me ? 'auth' : st.me.role == 'worker' ? 'jobs' : 'find';
   await refresh();
   if (st.me && st.me.role == 'worker' && !myWorker()) { st.view = 'profile'; render(); }
 }
 if (!LIVE) { const b = $('banner'); b.hidden = false; b.textContent = 'Demo mode: data stays in this browser. Open a second window to play the worker side.'; }
+
+// Install as a phone app (Android / Chrome / Edge show an "Install app" button; iPhone: Share → Add to Home Screen)
+if ('serviceWorker' in navigator && location.protocol == 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; renderNav(); });
+addEventListener('appinstalled', () => { installEvt = null; renderNav(); toast('NearHire is installed. Open it from your home screen.'); });
+
 boot();
 }

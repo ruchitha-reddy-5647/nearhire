@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NearHire</title>
 <meta name="claude:search" content="NearHire, an app for finding nearby labourers and skilled workers and booking them by time slot. Customers filter by sector, skill, wage and distance and send booking offers; workers accept or decline requests and manage their profile. White and charcoal with a safety-orange accent, like a home-services or gig-work app.">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#151515">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="NearHire">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;800&display=swap" rel="stylesheet">
 <style>
@@ -100,7 +106,17 @@ dialog::backdrop{background:#0009}
 .bk{border:1px solid var(--line);border-radius:14px;padding:14px 16px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center}
 .bk .r{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .st{font-size:13px;font-weight:700;border-radius:999px;padding:3px 10px;background:var(--pan)}
-.st.pending{background:#ffe1d3;color:#7a2a0a}.st.accepted{background:#d4f2dc;color:#155c2b}.st.declined,.st.cancelled{background:var(--pan);color:var(--mut)}
+.st.pending,.st.countered{background:#ffe1d3;color:#7a2a0a}.st.accepted,.st.completed{background:#d4f2dc;color:#155c2b}.st.declined,.st.cancelled{background:var(--pan);color:var(--mut)}
+a.btn{display:inline-flex;align-items:center;text-decoration:none}
+.bkm{flex:1 1 320px}
+.inline{background:var(--pan);border-radius:10px;padding:4px 12px 12px;margin-top:10px}
+.star{background:none;border:0;font-size:30px;line-height:1;min-width:44px;min-height:44px;cursor:pointer;color:var(--line)}
+.star[aria-pressed=true]{color:#f5a400}
+.rated{margin:8px 0 0}.stars{color:#f5a400;letter-spacing:2px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:22px}
+.stats div{background:#151515;color:#f1efea;border-radius:14px;padding:14px 16px}
+.stats b{display:block;font-size:28px;line-height:1.1;color:var(--acc)}
+.stats span{font-size:14px;color:#c8c5be}
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#151515;color:#fff;padding:12px 18px;border-radius:10px;font-size:15px;display:none;z-index:9;max-width:calc(100vw - 32px)}
 [hidden]{display:none!important}
 </style>
@@ -128,6 +144,8 @@ dialog::backdrop{background:#0009}
       </div>
       <label for="bSkill">Work needed</label>
       <select id="bSkill" class="f"></select>
+      <label for="bPhone">Your mobile number (shared only after the worker accepts)</label>
+      <input id="bPhone" class="f" type="tel" inputmode="tel" autocomplete="tel" placeholder="98765 43210">
       <label for="bNote">Notes for the worker</label>
       <textarea id="bNote" class="f" rows="2" maxlength="200" placeholder="e.g. 2 ceiling fans to fix, 3rd floor, no lift"></textarea>
       <div class="sum" id="bSum"></div>
