@@ -1,0 +1,529 @@
+// NearHire - find and book nearby workers.
+// Two modes:
+//   DEMO  - no setup, data saved in this browser (localStorage). Open 2 windows to play both sides.
+//   LIVE  - config.js has Supabase URL + key, data shared across phones in real time.
+{
+/* ---------------- 1. Settings & helpers ---------------- */
+const CFG = window.NEARHIRE_CONFIG || {};
+const LIVE = !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase);
+// Login is kept per browser window/tab (sessionStorage), so one laptop can show customer + worker side by side
+const sb = LIVE ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { storage: window.sessionStorage, persistSession: true } }) : null;
+
+const HOME = { lat: 17.4486, lng: 78.3908, name: 'Madhapur, Hyderabad (demo area)' };
+const SECTORS = { Electrician:'#ffd23f', Plumber:'#7cc6fe', Carpenter:'#e0a46a', Painter:'#f497c4', Mason:'#c9c2b6', Cleaning:'#9be7c4', Gardener:'#b5e48c', 'AC technician':'#a0c4ff', Driver:'#ffb38a', Cook:'#ffd6a5', Welder:'#d0b8ff' };
+const SLOTS = [ {id:'morning',n:'Morning',t:'8 am–12 pm'}, {id:'afternoon',n:'Afternoon',t:'12–4 pm'}, {id:'evening',n:'Evening',t:'4–8 pm'} ];
+const ACTIVE = b => b.status === 'pending' || b.status === 'accepted';
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad = n => String(n).padStart(2, '0');
+const msg = e => (e && e.message) || String(e);
+const initials = n => String(n || '?').split(' ').filter(Boolean).map(x => x[0]).slice(0, 2).join('').toUpperCase();
+const color = sec => SECTORS[sec] || '#ddd';
+
+const today = new Date(); today.setHours(0, 0, 0, 0);
+const DAYS = [...Array(7)].map((_, i) => {
+  const d = new Date(today); d.setDate(d.getDate() + i);
+  return { key: d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()),
+           label: (i == 0 ? 'Today, ' : i == 1 ? 'Tomorrow, ' : '') + d.toLocaleDateString('en-IN', { weekday:'short', day:'numeric', month:'short' }) };
+});
+const dayLabel = k => { const d = DAYS.find(x => x.key == k); if (d) return d.label; const p = String(k).split('-'); return p.length == 3 ? new Date(+p[0], p[1] - 1, +p[2]).toLocaleDateString('en-IN', { weekday:'short', day:'numeric', month:'short' }) : k; };
+const slotOf = id => SLOTS.find(s => s.id == id) || SLOTS[0];
+
+// Distance in km between two {lat,lng} points (haversine formula)
+const km = (a, b) => {
+  const r = x => x * Math.PI / 180, dLat = r(b.lat - a.lat), dLng = r(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(h));
+};
+
+let toastT;
+const toast = m => { const t = $('toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(toastT); toastT = setTimeout(() => t.style.display = 'none', 3500); };
+
+/* ---------------- 2. Sample workers (same as setup.sql) ---------------- */
+const SEED = [
+ ['Ravi Kumar','Electrician',['House wiring','Fan & light fitting','MCB / switchboard'],260,1.2,4.8,312,9,'Telugu, Hindi'],
+ ['Salma Begum','Cleaning',['Deep cleaning','Kitchen cleaning','Bathroom cleaning'],180,0.8,4.9,540,6,'Urdu, Telugu'],
+ ['Suresh Yadav','Plumber',['Leak repair','Tap & fitting','Pipeline work'],240,2.4,4.6,198,11,'Hindi, Telugu'],
+ ['Anil Reddy','Carpenter',['Furniture repair','Modular kitchen','Door & lock fitting'],320,3.1,4.7,260,14,'Telugu, English'],
+ ['Lakshmi Devi','Cook',['South Indian','North Indian','Party cooking'],220,1.9,4.8,410,8,'Telugu, Tamil'],
+ ['Imran Shaikh','AC technician',['AC servicing','Gas refill','Installation'],350,4.2,4.5,175,7,'Hindi, Urdu'],
+ ['Venkatesh N','Painter',['Interior painting','Texture walls','Waterproofing'],230,5.6,4.4,132,12,'Telugu, Kannada'],
+ ['Raju Naik','Mason',['Brickwork','Tiling','Plastering'],210,6.3,4.6,220,15,'Telugu, Hindi'],
+ ['Priya Sharma','Gardener',['Lawn care','Plant care','Terrace garden'],170,2.8,4.7,96,5,'Hindi, English'],
+ ['Mohan Lal','Driver',['Car driving','Outstation trips','Airport drop'],200,3.7,4.6,380,10,'Hindi, Telugu'],
+ ['Kiran Goud','Welder',['Gate & grill work','Arc welding','Fabrication'],300,7.9,4.3,88,9,'Telugu'],
+ ['Farhan Ali','Electrician',['Inverter setup','House wiring','CCTV fitting'],290,4.9,4.7,150,6,'Urdu, Hindi, English'],
+ ['Sunita Bai','Cleaning',['Sofa cleaning','Deep cleaning','Move-out cleaning'],200,3.3,4.5,265,4,'Hindi, Marathi'],
+ ['Ganesh P','Plumber',['Bathroom fitting','Water tank cleaning','Leak repair'],220,8.6,4.4,140,8,'Telugu'],
+ ['Joseph Thomas','Carpenter',['Wardrobes','Polishing','Furniture repair'],340,9.4,4.9,305,18,'Malayalam, English'],
+ ['Srinivas Rao','Painter',['Exterior painting','Interior painting','Wood polish'],250,11.2,4.6,190,13,'Telugu, English'],
+ ['Bhavani K','Cook',['Tiffin & breakfast','Diet meals','South Indian'],190,0.6,4.7,233,7,'Telugu'],
+ ['Arjun Singh','Mason',['Tiling','Granite fitting','Repair work'],240,12.8,4.5,118,10,'Hindi, Punjabi'],
+ ['Nagaraju M','AC technician',['AC servicing','Fridge repair','Washing machine'],280,2.1,4.4,160,6,'Telugu, Hindi'],
+ ['Deepa R','Gardener',['Landscaping','Plant care','Pest control (organic)'],210,6.8,4.8,74,9,'Telugu, Kannada']
+];
+// Suggested skills per sector, for the worker profile form
+const SKILLS = {};
+SEED.forEach(a => { SKILLS[a[1]] = [...new Set([...(SKILLS[a[1]] || []), ...a[2]])]; });
+// Place a seed worker d km from HOME at a fixed angle
+const place = (d, i) => ({ lat: HOME.lat + d / 111 * Math.sin(i * 2.4), lng: HOME.lng + d / (111 * Math.cos(HOME.lat * Math.PI / 180)) * Math.cos(i * 2.4) });
+
+/* ---------------- 3. Demo storage (used when Supabase is not configured) ---------------- */
+const DK = 'nearhire.demo.v1', SK = 'nearhire.session';
+let cache = null, memSess = '';
+function seedDemo() {
+  return {
+    users: [ { id:'u-priya', email:'priya@demo.in', pw:'demo123', name:'Priya', role:'customer' },
+             { id:'u-suresh', email:'suresh@demo.in', pw:'demo123', name:'Suresh Yadav', role:'worker' } ],
+    workers: SEED.map((a, i) => ({ id:'w' + i, user_id: i == 2 ? 'u-suresh' : null, name:a[0], sector:a[1], skills:a[2], rate:a[3], ...place(a[4], i), rating:a[5], jobs:a[6], experience:a[7], languages:a[8], verified: i % 3 != 1 })),
+    bookings: []
+  };
+}
+function db() {
+  try { const d = JSON.parse(localStorage.getItem(DK)); if (d && d.workers) return cache = d; } catch (e) {}
+  return cache || (cache = seedDemo());
+}
+function commit(d) { cache = d; try { localStorage.setItem(DK, JSON.stringify(d)); } catch (e) {} }
+// The login is kept per browser TAB, so two windows can be two different people.
+const getSess = () => { try { return sessionStorage.getItem(SK) || ''; } catch (e) { return memSess; } };
+const setSess = v => { memSess = v; try { sessionStorage.setItem(SK, v); } catch (e) {} };
+
+/* ---------------- 4. Data layer: one function per action, for both modes ---------------- */
+const api = {
+  async me() {
+    if (LIVE) {
+      const { data } = await sb.auth.getSession();
+      const u = data.session && data.session.user;
+      if (!u) return null;
+      const { data: p } = await sb.from('profiles').select('*').eq('id', u.id).maybeSingle();
+      return p ? { id:u.id, name:p.name, role:p.role, email:u.email } : { id:u.id, name:u.email, role:'customer', email:u.email };
+    }
+    const u = db().users.find(x => x.id == getSess());
+    return u ? { id:u.id, name:u.name, role:u.role, email:u.email } : null;
+  },
+  async signUp({ name, email, pw, role }) {
+    if (LIVE) {
+      const { data, error } = await sb.auth.signUp({ email, password: pw });
+      if (error) throw error;
+      if (!data.session) throw new Error('Account created, but Supabase is asking for email confirmation. In Supabase go to Authentication → Sign In / Providers → Email, turn OFF "Confirm email", then log in.');
+      const { error: e2 } = await sb.from('profiles').insert({ id: data.user.id, name, role });
+      if (e2) throw e2;
+      return;
+    }
+    const d = db();
+    if (d.users.some(u => u.email == email)) throw new Error('That email is already registered. Log in instead.');
+    const id = 'u' + Date.now();
+    d.users.push({ id, email, pw, name, role }); commit(d); setSess(id);
+  },
+  async signIn(email, pw) {
+    if (LIVE) { const { error } = await sb.auth.signInWithPassword({ email, password: pw }); if (error) throw error; return; }
+    const u = db().users.find(x => x.email == email && x.pw == pw);
+    if (!u) throw new Error('Wrong email or password.');
+    setSess(u.id);
+  },
+  async signOut() { if (LIVE) await sb.auth.signOut(); else setSess(''); },
+  async workers() {
+    if (LIVE) { const { data, error } = await sb.from('workers').select('*'); if (error) throw error; return data || []; }
+    return db().workers;
+  },
+  async saveWorker(w, me) {
+    if (LIVE) {
+      const row = { name:w.name, sector:w.sector, skills:w.skills, rate:w.rate, experience:w.experience, languages:w.languages, lat:w.lat, lng:w.lng, user_id:me.id };
+      const { error } = w.id ? await sb.from('workers').update(row).eq('id', w.id) : await sb.from('workers').insert(row);
+      if (error) throw error;
+      return;
+    }
+    const d = db();
+    const ex = w.id && d.workers.find(x => x.id == w.id);
+    if (ex) Object.assign(ex, w); else d.workers.push({ ...w, id:'w' + Date.now(), user_id:me.id, rating:0, jobs:0, verified:false });
+    commit(d);
+  },
+  // Bookings I'm part of (as customer or as worker)
+  async bookings(me) {
+    if (LIVE) { const { data, error } = await sb.from('bookings').select('*').order('date'); if (error) throw error; return data || []; }
+    const d = db(), mine = new Set(d.workers.filter(w => w.user_id == me.id).map(w => w.id));
+    return d.bookings.filter(b => b.customer_id == me.id || mine.has(b.worker_id));
+  },
+  // Every slot that is already taken (by anyone) - used to show who is free
+  async taken() {
+    if (LIVE) { const { data, error } = await sb.rpc('taken_slots'); if (error) throw error; return data || []; }
+    return db().bookings.filter(ACTIVE).map(b => ({ worker_id:b.worker_id, date:b.date, slot:b.slot }));
+  },
+  async book(b, me) {
+    const clash = 'Someone just booked that slot. Please pick another one.';
+    if (LIVE) {
+      const { error } = await sb.from('bookings').insert(b);
+      if (error) { if (error.code == '23505') throw new Error(clash); throw error; }
+      return;
+    }
+    const d = db();
+    if (d.bookings.some(x => x.worker_id == b.worker_id && x.date == b.date && x.slot == b.slot && ACTIVE(x))) throw new Error(clash);
+    d.bookings.push({ ...b, id:'b' + Date.now(), customer_id:me.id, status:'pending', created_at:new Date().toISOString() });
+    commit(d);
+  },
+  async setStatus(id, status) {
+    if (LIVE) { const { error } = await sb.from('bookings').update({ status }).eq('id', id); if (error) throw error; return; }
+    const d = db(), b = d.bookings.find(x => x.id == id);
+    if (b) { b.status = status; commit(d); }
+  },
+  // Call cb whenever bookings change (another phone / another window)
+  listen(cb) {
+    if (LIVE) { sb.channel('bookings-feed').on('postgres_changes', { event:'*', schema:'public', table:'bookings' }, cb).subscribe(); return; }
+    addEventListener('storage', e => { if (e.key == DK) { cache = null; cb(); } });
+  }
+};
+
+/* ---------------- 5. App state ---------------- */
+const st = {
+  me:null, view:'auth', am:'in', workers:[], bk:[], taken:[], busy:false,
+  q:'', sec:new Set(), wage:700, dist:10, date:DAYS[0].key, slot:'afternoon', onlyFree:true, sort:'dist', hl:null,
+  here:{ lat:HOME.lat, lng:HOME.lng }, hereName:HOME.name,
+  wLoc:null
+};
+const myWorker = () => st.me && st.workers.find(w => w.user_id == st.me.id);
+const workerById = id => st.workers.find(w => w.id == id);
+const isFree = (w, dk, sl) => !st.taken.some(t => t.worker_id == w.id && t.date == dk && t.slot == sl);
+
+async function refresh() {
+  try {
+    const [w, b, t] = await Promise.all([api.workers(), st.me ? api.bookings(st.me) : [], api.taken()]);
+    st.workers = w; st.bk = b; st.taken = t;
+  } catch (e) { toast('Could not load data: ' + msg(e)); }
+  render();
+}
+
+/* ---------------- 6. Screens ---------------- */
+function render() {
+  renderNav();
+  const v = st.view;
+  $('view').innerHTML = v == 'auth' ? vAuth() : v == 'find' ? vFind() : v == 'mine' ? vMine() : v == 'jobs' ? vJobs() : vProfile();
+  if (v == 'find') fillResults();
+}
+
+function renderNav() {
+  const me = st.me, n = $('nav');
+  if (!me) { n.innerHTML = ''; return; }
+  const items = me.role == 'worker'
+    ? [['jobs', 'Job requests' + cnt(st.bk.filter(b => b.status == 'pending').length)], ['profile', 'My profile']]
+    : [['find', 'Find workers'], ['mine', 'My bookings' + cnt(st.bk.filter(ACTIVE).length)]];
+  n.innerHTML = `<span class="who">${esc(me.name)} · ${me.role}</span>` +
+    items.map(([k, t]) => `<button data-go="${k}" aria-pressed="${st.view == k}">${t}</button>`).join('') +
+    `<button data-act="logout">Log out</button>`;
+}
+const cnt = n => n ? ` (${n})` : '';
+
+function vAuth() {
+  const up = st.am == 'up';
+  return `<section class="hero"><div><h1>Book skilled workers near you, by the hour</h1>
+    <p>Electricians, plumbers, cooks, cleaners and more. See who is free in your time slot, offer your wage, and book in a minute. Workers get jobs nearby without a middleman.</p></div></section>
+  <main class="one"><div class="box auth">
+    <div class="seg"><button data-am="in" aria-pressed="${!up}">Log in</button><button data-am="up" aria-pressed="${up}">Sign up</button></div>
+    <form id="af">
+      ${up ? `<label for="aName">Your name</label><input id="aName" class="f" required autocomplete="name">` : ''}
+      <label for="aEmail">Email</label><input id="aEmail" class="f" type="email" required autocomplete="email">
+      <label for="aPw">Password</label><input id="aPw" class="f" type="password" minlength="6" required autocomplete="${up ? 'new-password' : 'current-password'}">
+      ${up ? `<label>I want to</label><div class="roles">
+        <label><input type="radio" name="role" value="customer" checked> Hire workers</label>
+        <label><input type="radio" name="role" value="worker"> Find work</label></div>` : ''}
+      <p class="err" id="aErr"></p>
+      <button class="btn" style="width:100%">${up ? 'Create account' : 'Log in'}</button>
+    </form>
+    ${LIVE ? '' : `<p class="note">Demo logins, one per window:</p><div class="quick">
+      <button class="btn g" data-demo="priya">Priya (customer)</button><button class="btn g" data-demo="suresh">Suresh (plumber)</button></div>`}
+  </div></main>`;
+}
+
+function filtered() {
+  const q = st.q.trim().toLowerCase();
+  return st.workers
+    .map(w => ({ ...w, dist: Math.round(km(st.here, w) * 10) / 10 }))
+    .filter(w => (!st.sec.size || st.sec.has(w.sector)) && w.rate <= st.wage && w.dist <= st.dist
+      && (!q || (w.name + ' ' + w.sector + ' ' + (w.skills || []).join(' ')).toLowerCase().includes(q))
+      && (!st.onlyFree || isFree(w, st.date, st.slot))
+      && w.user_id != st.me.id)
+    .sort((a, b) => st.sort == 'rate' ? a.rate - b.rate : st.sort == 'rating' ? b.rating - a.rating : a.dist - b.dist);
+}
+
+// Fills only the results part of the Find screen (so sliders/search keep working while you drag/type)
+function fillResults() {
+  const L = filtered(), sl = slotOf(st.slot), q = st.q.trim().toLowerCase(), day = dayLabel(st.date).split(',')[0].toLowerCase();
+  st.list = L;
+  $('wageV').textContent = '₹' + st.wage + '/hr';
+  $('distV').textContent = st.dist + ' km';
+  $('count').textContent = `${L.length} worker${L.length == 1 ? '' : 's'} ${st.onlyFree ? 'free ' + day + ' ' + sl.n.toLowerCase() : 'nearby'}`;
+  $('list').innerHTML = L.length ? L.map(w => {
+    const f = isFree(w, st.date, st.slot);
+    return `<article class="card${st.hl == w.id ? ' hl' : ''}" id="c-${esc(w.id)}">
+      <div class="av" style="background:${color(w.sector)}">${esc(initials(w.name))}</div>
+      <div><h3>${esc(w.name)}</h3>
+        <div class="meta"><span>${esc(w.sector)}</span><span>${w.dist} km away</span>${w.jobs ? `<span>★ ${esc(w.rating)} (${esc(w.jobs)} jobs)</span>` : '<span>New on NearHire</span>'}<span>${esc(w.experience)} yrs exp</span>${w.languages ? `<span>${esc(w.languages)}</span>` : ''}${w.verified ? '<span class="ver">✓ ID verified</span>' : ''}</div>
+        <div class="tags">${(w.skills || []).map(s => `<span class="tag${q && s.toLowerCase().includes(q) ? ' m' : ''}">${esc(s)}</span>`).join('')}</div>
+        <p class="${f ? 'free' : 'busy'}">${f ? '● Free' : 'Booked'} ${esc(day)}, ${sl.n.toLowerCase()} (${sl.t})</p>
+      </div>
+      <div class="price"><div><b>₹${esc(w.rate)}</b><span>per hour</span></div><button class="btn" data-book="${esc(w.id)}">Book</button></div>
+    </article>`;
+  }).join('') : `<div class="empty"><b>No one matches yet.</b><br>Try another slot, a higher wage or a wider distance.</div>`;
+  drawRadar();
+}
+
+function vFind() {
+  const day = dayLabel(st.date).split(',')[0].toLowerCase();
+  return `<section class="hero"><div>
+    <h1>Who can work for you ${esc(day)}?</h1>
+    <div class="q"><input id="q" type="search" value="${esc(st.q)}" placeholder="Search a skill or name: wiring, tiling, deep cleaning…" aria-label="Search workers">
+    <select id="sort" aria-label="Sort by">${[['dist','Nearest first'],['rate','Lowest wage'],['rating','Top rated']].map(([v, t]) => `<option value="${v}"${st.sort == v ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
+  </div></section>
+  <main>
+    <aside>
+      <div class="box"><h2>When do you need them?</h2>
+        <label for="date">Date</label>
+        <select id="date" class="f">${DAYS.map(d => `<option value="${d.key}"${d.key == st.date ? ' selected' : ''}>${d.label}</option>`).join('')}</select>
+        <label>Time slot</label>
+        <div class="slots">${SLOTS.map(s => `<button class="chip" data-sl="${s.id}" aria-pressed="${st.slot == s.id}">${s.n}<small>${s.t}</small></button>`).join('')}</div>
+        <label class="inl"><input type="checkbox" id="onlyFree"${st.onlyFree ? ' checked' : ''}> Only show workers free then</label>
+      </div>
+      <div class="box"><h2>Sector</h2>
+        <div class="chips">${Object.keys(SECTORS).map(s => `<button class="chip" data-s="${esc(s)}" aria-pressed="${st.sec.has(s)}">${esc(s)}</button>`).join('')}</div>
+        <label for="wage">Your max wage <span class="val" id="wageV">₹${st.wage}/hr</span></label>
+        <input id="wage" type="range" min="100" max="700" step="10" value="${st.wage}">
+        <label for="dist">Within distance <span class="val" id="distV">${st.dist} km</span></label>
+        <input id="dist" type="range" min="1" max="25" step="1" value="${st.dist}">
+      </div>
+      <div class="box"><h2>Who's around you</h2>
+        <svg id="radar" viewBox="0 0 300 300" role="img" aria-label="Distance rings showing matching workers around you"></svg>
+        <p class="note">Near: ${esc(st.hereName)}. Rings show distance; tap a dot to see that worker.</p>
+        <button class="link" data-act="gps">Use my current location</button>${st.here.lat != HOME.lat ? ` · <button class="link" data-act="home">Back to demo area</button>` : ''}
+      </div>
+    </aside>
+    <section>
+      <div class="bar"><h2 id="count"></h2></div>
+      <div class="list" id="list"></div>
+    </section>
+  </main>`;
+}
+
+function drawRadar() {
+  const svg = $('radar'); if (!svg) return;
+  const R = 140, max = st.dist, rings = [...new Set([1, 3, 5, 10, 15, 20].filter(r => r < max).concat(max))];
+  let s = rings.map(r => { const rr = R * r / max; return `<circle cx="150" cy="150" r="${rr}" fill="none" stroke="var(--line)" stroke-width="1.5"/><text x="${150 + rr * .71 + 3}" y="${150 - rr * .71 - 3}" font-size="12" fill="var(--mut)">${r} km</text>`; }).join('');
+  s += st.list.map(w => {
+    // place the dot in the real direction of the worker
+    const a = Math.atan2(-(w.lat - st.here.lat), (w.lng - st.here.lng) * Math.cos(st.here.lat * Math.PI / 180));
+    const rr = R * Math.min(w.dist, max) / max, x = 150 + rr * Math.cos(a), y = 150 + rr * Math.sin(a), on = st.hl == w.id;
+    return `<g data-w="${esc(w.id)}" style="cursor:pointer"><circle cx="${x}" cy="${y}" r="${on ? 11 : 8}" fill="${color(w.sector)}" stroke="${on ? 'var(--acc)' : '#151515'}" stroke-width="${on ? 3 : 1.5}"><title>${esc(w.name)} · ${esc(w.sector)} · ${w.dist} km</title></circle></g>`;
+  }).join('');
+  s += `<circle cx="150" cy="150" r="9" fill="var(--acc)" stroke="#151515" stroke-width="2"/><text x="150" y="176" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">You</text>`;
+  svg.innerHTML = s;
+}
+
+function bookingRow(b, side) {
+  const w = workerById(b.worker_id) || { name:'Worker', sector:'' }, s = slotOf(b.slot);
+  const who = side == 'customer' ? `<b>${esc(w.name)}</b> · ${esc(w.sector)}` : `<b>${esc(b.customer_name || 'Customer')}</b>`;
+  let btns = '';
+  if (side == 'worker' && b.status == 'pending') btns = `<button class="btn" data-st="accepted" data-id="${esc(b.id)}">Accept</button><button class="btn g" data-st="declined" data-id="${esc(b.id)}">Decline</button>`;
+  else if (ACTIVE(b)) btns = `<button class="btn g" data-st="cancelled" data-id="${esc(b.id)}">Cancel</button>`;
+  const lbl = { pending: side == 'worker' ? 'New request' : 'Waiting for worker', accepted:'Confirmed', declined:'Declined', cancelled:'Cancelled' }[b.status] || b.status;
+  return `<div class="bk"><div>${who} · ${esc(b.skill || '')}<br>
+    <span class="note" style="font-size:15px">${esc(dayLabel(b.date))}, ${s.n} ${s.t} · ${esc(b.hours)} h at ₹${esc(b.offer)}/hr = <b>₹${(+b.hours) * (+b.offer)}</b>${side == 'worker' && w.rate && b.offer < w.rate ? ` (your rate ₹${esc(w.rate)})` : ''}</span>
+    ${b.note ? `<br><span class="note">“${esc(b.note)}”</span>` : ''}</div>
+    <div class="r"><span class="st ${esc(b.status)}">${esc(lbl)}</span>${btns}</div></div>`;
+}
+const byWhen = (a, b) => (a.date + SLOTS.findIndex(s => s.id == a.slot)).localeCompare(b.date + SLOTS.findIndex(s => s.id == b.slot));
+
+function vMine() {
+  const L = [...st.bk].sort(byWhen), act = L.filter(ACTIVE), old = L.filter(b => !ACTIVE(b));
+  return `<main class="one"><section>
+    <div class="bar"><h2>My bookings</h2><button class="btn" data-go="find">Book a worker</button></div>
+    <div class="list">${act.length ? act.map(b => bookingRow(b, 'customer')).join('') : `<div class="empty"><b>No upcoming bookings.</b><br>Find a worker and send a booking request.</div>`}</div>
+    ${old.length ? `<h3 class="sec">Past and cancelled</h3><div class="list">${old.map(b => bookingRow(b, 'customer')).join('')}</div>` : ''}
+  </section></main>`;
+}
+
+function vJobs() {
+  const w = myWorker();
+  if (!w) return `<main class="one"><div class="empty"><b>Set up your worker profile first</b><br>Customers can only find you once you add your skills and rate.<br><br><button class="btn" data-go="profile">Create my profile</button></div></main>`;
+  const L = [...st.bk].sort(byWhen), pend = L.filter(b => b.status == 'pending'), up = L.filter(b => b.status == 'accepted'), old = L.filter(b => !ACTIVE(b));
+  const earn = up.reduce((s, b) => s + b.hours * b.offer, 0);
+  return `<main class="one"><section>
+    <div class="bar"><h2>Job requests</h2><span class="note" style="margin:0">Confirmed work: <b>₹${earn}</b></span></div>
+    <div class="list">${pend.length ? pend.map(b => bookingRow(b, 'worker')).join('') : `<div class="empty">No new requests right now. They appear here instantly.</div>`}</div>
+    <h3 class="sec">Upcoming confirmed jobs</h3>
+    <div class="list">${up.length ? up.map(b => bookingRow(b, 'worker')).join('') : `<div class="empty">Nothing confirmed yet.</div>`}</div>
+    ${old.length ? `<h3 class="sec">Declined and cancelled</h3><div class="list">${old.map(b => bookingRow(b, 'worker')).join('')}</div>` : ''}
+  </section></main>`;
+}
+
+function vProfile() {
+  const w = myWorker() || { name: st.me.name, sector:'Electrician', skills:[], rate:250, experience:1, languages:'' };
+  const sec = st.pSec || w.sector, sugg = SKILLS[sec] || [], extra = (w.skills || []).filter(s => !sugg.includes(s)).join(', ');
+  const loc = st.wLoc || (w.lat ? { lat:w.lat, lng:w.lng } : null);
+  return `<main class="one"><div class="box auth" style="max-width:560px">
+    <h2 style="font-size:22px">${myWorker() ? 'My worker profile' : 'Create your worker profile'}</h2>
+    <form id="pf">
+      <label for="pName">Name shown to customers</label><input id="pName" class="f" required value="${esc(w.name)}">
+      <label for="pSec">Sector</label><select id="pSec" class="f">${Object.keys(SECTORS).map(s => `<option${s == sec ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select>
+      <label>Skills</label><div class="chips">${sugg.map(s => `<label class="inl chip"><input type="checkbox" name="sk" value="${esc(s)}"${(w.skills || []).includes(s) ? ' checked' : ''}> ${esc(s)}</label>`).join('')}</div>
+      <label for="pExtra">Other skills (comma separated)</label><input id="pExtra" class="f" value="${esc(extra)}">
+      <div class="row2">
+        <div><label for="pRate">Expected wage (₹ / hour)</label><input id="pRate" class="f" type="number" min="50" step="10" required value="${esc(w.rate)}"></div>
+        <div><label for="pExp">Experience (years)</label><input id="pExp" class="f" type="number" min="0" max="60" value="${esc(w.experience)}"></div>
+      </div>
+      <label for="pLang">Languages</label><input id="pLang" class="f" placeholder="Telugu, Hindi" value="${esc(w.languages)}">
+      <label>Work location</label>
+      <p style="margin:0">${loc ? 'Set (' + loc.lat.toFixed(4) + ', ' + loc.lng.toFixed(4) + ')' : 'Not set yet'}</p>
+      <div class="quick"><button type="button" class="btn g" data-act="wgps">Use my current location</button><button type="button" class="btn g" data-act="wdemo">Use demo area</button></div>
+      <p class="err" id="pErr"></p>
+      <button class="btn" style="width:100%">Save profile</button>
+    </form></div></main>`;
+}
+
+/* ---------------- 7. Booking dialog ---------------- */
+let cur = null;
+function openBook(id) {
+  cur = st.list.find(w => w.id == id) || workerById(id);
+  if (!cur) return;
+  $('bTitle').textContent = 'Book ' + cur.name;
+  $('bSub').textContent = `${cur.sector} · ${cur.dist ?? ''} km away · asks ₹${cur.rate}/hr`;
+  $('bDate').innerHTML = DAYS.map(d => `<option value="${d.key}"${d.key == st.date ? ' selected' : ''}>${d.label}</option>`).join('');
+  $('bSkill').innerHTML = (cur.skills || []).map(s => `<option>${esc(s)}</option>`).join('') || '<option>General work</option>';
+  $('bOffer').value = Math.min(cur.rate, st.wage); $('bNote').value = '';
+  fillSlots(st.slot); upd(); $('dlg').showModal();
+}
+function fillSlots(pref) {
+  const dk = $('bDate').value;
+  $('bSlot').innerHTML = SLOTS.map(s => { const f = isFree(cur, dk, s.id); return `<option value="${s.id}"${f ? '' : ' disabled'}${s.id == pref ? ' selected' : ''}>${s.n} ${s.t}${f ? '' : ' (booked)'}</option>`; }).join('');
+  const sel = $('bSlot').selectedOptions[0];
+  if (!sel || sel.disabled) { const o = [...$('bSlot').options].find(o => !o.disabled); if (o) o.selected = true; }
+}
+function upd() {
+  const o = +$('bOffer').value || 0, h = +$('bHrs').value, fee = Math.round(o * h * 0.05), ok = [...$('bSlot').options].some(x => !x.disabled);
+  $('bSum').innerHTML = `<div><span>${h} h × ₹${o}</span><span>₹${o * h}</span></div><div><span>Platform fee (5%)</span><span>₹${fee}</span></div><div class="t"><span>You pay after the job</span><span>₹${o * h + fee}</span></div>`;
+  const first = cur.name.split(' ')[0];
+  $('bWarn').textContent = !ok ? 'Fully booked on this date. Pick another day.'
+    : o < cur.rate * 0.8 ? `Your offer is well below ₹${cur.rate}/hr, so ${first} may decline.`
+    : o < cur.rate ? `A little below the asking rate. ${first} decides.` : '';
+  $('bOk').disabled = !ok || o < 50;
+}
+
+/* ---------------- 8. Events (one listener for all buttons) ---------------- */
+function go(v) { st.view = v; st.hl = null; render(); scrollTo(0, 0); }
+
+document.addEventListener('click', async e => {
+  const t = e.target.closest('button,[data-w]'); if (!t) return;
+  const d = t.dataset;
+  if (d.go) return go(d.go);
+  if (d.am) { st.am = d.am; return render(); }
+  if (d.s) { st.sec.has(d.s) ? st.sec.delete(d.s) : st.sec.add(d.s); return render(); }
+  if (d.sl) { st.slot = d.sl; return render(); }
+  if (d.book) return openBook(d.book);
+  if (d.w) { st.hl = d.w; render(); const c = $('c-' + d.w); if (c) c.scrollIntoView({ block:'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); return; }
+  if (d.demo) { await api.signIn(d.demo + '@demo.in', 'demo123'); return boot(); }
+  if (d.st) {
+    if (d.st == 'cancelled' && !t.dataset.sure) { t.dataset.sure = '1'; t.textContent = 'Tap again to cancel'; return; }
+    try { await api.setStatus(d.id, d.st); toast({ accepted:'Job accepted. The customer can see it now.', declined:'Request declined', cancelled:'Booking cancelled' }[d.st]); } catch (err) { toast(msg(err)); }
+    return refresh();
+  }
+  if (d.act == 'logout') { await api.signOut(); st.me = null; st.view = 'auth'; return refresh(); }
+  if (d.act == 'home') { st.here = { lat:HOME.lat, lng:HOME.lng }; st.hereName = HOME.name; return render(); }
+  if (d.act == 'gps' || d.act == 'wgps') {
+    if (!navigator.geolocation) return toast('Location is not available on this device.');
+    toast('Getting your location…');
+    navigator.geolocation.getCurrentPosition(p => {
+      const loc = { lat:p.coords.latitude, lng:p.coords.longitude };
+      if (d.act == 'gps') { st.here = loc; st.hereName = 'your current location'; toast('Showing workers near you'); }
+      else { st.wLoc = loc; toast('Location set'); }
+      render();
+    }, () => toast('Could not get location. Allow location access, or use the demo area.'), { timeout:10000 });
+    return;
+  }
+  if (d.act == 'wdemo') { const i = Math.random() * 6.28, r = 1 + Math.random() * 4; st.wLoc = { lat: HOME.lat + r / 111 * Math.sin(i), lng: HOME.lng + r / 106 * Math.cos(i) }; return render(); }
+});
+
+document.addEventListener('input', e => {
+  const id = e.target.id;
+  if (id == 'q') { st.q = e.target.value; fillResults(); }
+  if (id == 'wage') { st.wage = +e.target.value; fillResults(); }
+  if (id == 'dist') { st.dist = +e.target.value; fillResults(); }
+});
+document.addEventListener('change', e => {
+  const id = e.target.id;
+  if (id == 'sort') { st.sort = e.target.value; render(); }
+  if (id == 'date') { st.date = e.target.value; render(); }
+  if (id == 'onlyFree') { st.onlyFree = e.target.checked; render(); }
+  if (id == 'pSec') { st.pSec = e.target.value; keepProfileInputs(); }
+});
+function keepProfileInputs() {
+  const keep = ['pName', 'pRate', 'pExp', 'pLang', 'pExtra'].map(i => [i, $(i).value]);
+  render(); keep.forEach(([i, v]) => { $(i).value = v; });
+}
+
+document.addEventListener('submit', async e => {
+  e.preventDefault();
+  if (e.target.id == 'af') {
+    const err = $('aErr'); err.textContent = '';
+    try {
+      const email = $('aEmail').value.trim().toLowerCase(), pw = $('aPw').value;
+      if (st.am == 'up') await api.signUp({ name: $('aName').value.trim(), email, pw, role: document.querySelector('input[name=role]:checked').value });
+      else await api.signIn(email, pw);
+      await boot();
+    } catch (x) { err.textContent = msg(x); }
+  }
+  if (e.target.id == 'pf') {
+    const err = $('pErr'); err.textContent = '';
+    const old = myWorker(), loc = st.wLoc || (old && old.lat ? { lat:old.lat, lng:old.lng } : null);
+    if (!loc) { err.textContent = 'Set your work location so nearby customers can find you.'; return; }
+    const skills = [...document.querySelectorAll('input[name=sk]:checked')].map(c => c.value).concat($('pExtra').value.split(',').map(s => s.trim()).filter(Boolean));
+    if (!skills.length) { err.textContent = 'Pick at least one skill.'; return; }
+    try {
+      await api.saveWorker({ id: old && old.id, name: $('pName').value.trim(), sector: $('pSec').value, skills, rate: +$('pRate').value, experience: +$('pExp').value || 0, languages: $('pLang').value.trim(), lat: loc.lat, lng: loc.lng }, st.me);
+      st.wLoc = null; st.pSec = null; toast('Profile saved. Customers nearby can now book you.');
+      st.view = 'jobs'; await refresh();
+    } catch (x) { err.textContent = msg(x); }
+  }
+  if (e.target.id == 'bf') {
+    if ($('bOk').disabled) return;
+    const b = { worker_id: cur.id, date: $('bDate').value, slot: $('bSlot').value, hours: +$('bHrs').value, offer: +$('bOffer').value, skill: $('bSkill').value, note: $('bNote').value.trim().slice(0, 200), customer_name: st.me.name };
+    $('bOk').disabled = true;
+    try {
+      await api.book(b, st.me);
+      $('dlg').close();
+      toast(`Request sent to ${cur.name}. You'll see it here when they accept.`);
+      await refresh();
+    } catch (x) { $('bWarn').textContent = msg(x); await refresh(); fillSlots(b.slot); upd(); }
+  }
+});
+['bDate'].forEach(i => $(i).addEventListener('change', () => { fillSlots($('bSlot').value); upd(); }));
+['bSlot', 'bHrs', 'bOffer'].forEach(i => $(i).addEventListener('input', upd));
+$('bX').onclick = $('bCancel').onclick = () => $('dlg').close();
+
+/* ---------------- 9. Live updates: show a popup when something changes ---------------- */
+api.listen(async () => {
+  if (!st.me) return;
+  const before = Object.fromEntries(st.bk.map(b => [b.id, b.status]));
+  const dlgOpen = $('dlg').open;
+  await refresh();
+  if (dlgOpen && cur) { fillSlots($('bSlot').value); upd(); }
+  st.bk.forEach(b => {
+    if (st.me.role == 'worker' && !before[b.id] && b.status == 'pending') toast(`New request from ${b.customer_name || 'a customer'}!`);
+    if (st.me.role == 'customer' && before[b.id] && before[b.id] != b.status) toast(`${(workerById(b.worker_id) || {}).name || 'Worker'} ${b.status} your booking`);
+  });
+});
+
+// When you come back to this window, reload workers/bookings so new sign-ups show up
+let lastFocus = 0;
+addEventListener('focus', () => {
+  if (!st.me || $('dlg').open || st.view == 'profile' || Date.now() - lastFocus < 3000) return;
+  lastFocus = Date.now(); refresh();
+});
+
+/* ---------------- 10. Start ---------------- */
+async function boot() {
+  try { st.me = await api.me(); } catch (e) { st.me = null; }
+  st.view = !st.me ? 'auth' : st.me.role == 'worker' ? 'jobs' : 'find';
+  await refresh();
+  if (st.me && st.me.role == 'worker' && !myWorker()) { st.view = 'profile'; render(); }
+}
+if (!LIVE) { const b = $('banner'); b.hidden = false; b.textContent = 'Demo mode: data stays in this browser. Open a second window to play the worker side.'; }
+boot();
+}

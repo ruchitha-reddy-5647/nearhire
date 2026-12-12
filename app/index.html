@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NearHire</title>
+<meta name="claude:search" content="NearHire, an app for finding nearby labourers and skilled workers and booking them by time slot. Customers filter by sector, skill, wage and distance and send booking offers; workers accept or decline requests and manage their profile. White and charcoal with a safety-orange accent, like a home-services or gig-work app.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121212);--ink:light-dark(#151515,#f1efea);--mut:light-dark(#5c5a55,#a9a69f);--pan:light-dark(#efede8,#1d1d1c);--line:light-dark(#dcd9d2,#33322f);--acc:#ff5a1f;--accInk:#151515;--ok:light-dark(#1d7a3a,#5fd37f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,sans-serif;overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+header{background:#151515;color:#f1efea;padding:14px max(4vw,16px)}
+.hd{max-width:1240px;margin:auto;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+.logo{font-weight:800;font-size:22px;display:flex;gap:10px;align-items:center}
+.logo i{width:30px;height:30px;border-radius:8px;background:var(--acc);display:inline-block;position:relative}
+.logo i::after{content:"";position:absolute;inset:8px;border:3px solid #151515;border-radius:50%}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.tabs button{background:transparent;border:1px solid #444;border-radius:999px;padding:8px 16px;min-height:44px;cursor:pointer;color:#f1efea}
+.tabs button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:var(--accInk);font-weight:600}
+.who{color:#c8c5be;font-size:14px;margin-right:4px}
+#banner{background:#2b2a27;color:#f1efea;font-size:14px;padding:8px max(4vw,16px);text-align:center}
+.hero{background:var(--acc);color:var(--accInk);padding:22px max(4vw,16px)}
+.hero>div{max-width:1240px;margin:auto}
+h1{font-size:clamp(30px,4.4vw,48px);line-height:1.05;margin:0 0 12px;font-weight:800;max-width:20ch}
+.hero p{margin:0;font-size:17px;max-width:60ch}
+.q{display:flex;gap:8px;flex-wrap:wrap}
+.q input,.q select{border:2px solid #151515;border-radius:10px;padding:10px 14px;font-size:16px;background:#fff;color:#151515;min-height:48px}
+.q input{flex:1 1 260px}
+main{max-width:1240px;margin:auto;padding:24px max(4vw,16px) 48px;display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:28px}
+main.one{grid-template-columns:minmax(0,1fr)}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
+aside{display:grid;gap:18px;align-content:start}
+.box{background:var(--pan);border-radius:14px;padding:16px}
+.box h2{font-size:17px;margin:0 0 10px}
+label{display:block;font-size:14px;color:var(--mut);margin:12px 0 4px}
+label.inl{display:flex;gap:8px;align-items:center;color:var(--ink);font-size:15px;min-height:36px}
+input[type=range]{width:100%;accent-color:var(--acc);min-height:32px}
+input[type=checkbox],input[type=radio]{accent-color:var(--acc);width:18px;height:18px}
+.val{float:right;color:var(--ink);font-weight:600}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid var(--line);background:var(--bg);border-radius:999px;padding:6px 12px;min-height:38px;cursor:pointer;font-size:14px}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.f{width:100%;border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:10px;min-height:44px;font-size:16px}
+.slots{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.slots .chip{border-radius:10px;text-align:center;line-height:1.2}
+.slots small{display:block;font-size:13px;opacity:.75}
+#radar{width:100%;aspect-ratio:1;display:block}
+.note{font-size:13px;color:var(--mut);margin:8px 0 0}
+.link{background:none;border:0;color:var(--ink);text-decoration:underline;cursor:pointer;padding:6px 0;font-size:14px}
+.bar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.bar h2{margin:0;font-size:22px}
+h3.sec{font-size:18px;margin:22px 0 10px}
+.list{display:grid;gap:12px}
+.card{border:1px solid var(--line);border-radius:14px;padding:16px;display:grid;grid-template-columns:56px minmax(0,1fr) auto;gap:14px;align-items:start;background:var(--bg)}
+.card.hl{border-color:var(--acc);box-shadow:0 0 0 2px var(--acc)}
+.av{width:56px;height:56px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:19px;color:#151515}
+.card h3{margin:0;font-size:18px}
+.meta{color:var(--mut);font-size:14px;display:flex;flex-wrap:wrap;gap:4px 12px;margin:2px 0 8px}
+.tags{display:flex;flex-wrap:wrap;gap:5px}
+.tag{font-size:13px;background:var(--pan);border-radius:6px;padding:2px 8px}
+.tag.m{background:var(--acc);color:var(--accInk)}
+.ver{color:var(--ok);font-weight:600}
+.price{text-align:right;display:grid;gap:8px;justify-items:end}
+.price b{font-size:22px;display:block;line-height:1.1}
+.price span{font-size:13px;color:var(--mut)}
+.free{font-size:13px;font-weight:600;color:var(--ok);margin:6px 0 0}
+.busy{font-size:13px;color:var(--mut);margin:6px 0 0}
+.btn{background:var(--acc);color:var(--accInk);border:0;border-radius:10px;padding:10px 18px;min-height:44px;font-weight:700;cursor:pointer}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn.g{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.btn.k{background:var(--ink);color:var(--bg)}
+@media(max-width:560px){.card{grid-template-columns:48px minmax(0,1fr)}.av{width:48px;height:48px}.price{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;text-align:left}}
+.empty{border:2px dashed var(--line);border-radius:14px;padding:28px;text-align:center;color:var(--mut)}
+.auth{max-width:440px;width:100%;margin:0 auto}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px}
+.seg button{border:1px solid var(--line);background:var(--bg);border-radius:10px;min-height:44px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600}
+.roles{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.roles label{border:1px solid var(--line);border-radius:10px;padding:10px;margin:0;background:var(--bg);color:var(--ink);display:flex;gap:8px;align-items:center;cursor:pointer;min-height:44px}
+.err{color:#c2410c;font-size:14px;margin:10px 0 0;min-height:1em}
+:root[data-theme=dark] .err{color:#ff8a5b}
+.quick{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+dialog{border:0;border-radius:16px;padding:0;width:min(520px,calc(100vw - 24px));background:var(--bg);color:var(--ink)}
+dialog::backdrop{background:#0009}
+.dh{background:#151515;color:#f1efea;padding:14px 20px;display:flex;justify-content:space-between;align-items:center}
+.dh h2{margin:0;font-size:20px}
+.dh button{background:none;border:0;color:#fff;font-size:26px;min-width:44px;min-height:44px;cursor:pointer}
+.db{padding:4px 20px 20px}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.sum{background:var(--pan);border-radius:10px;padding:12px;margin-top:14px;font-size:15px}
+.sum div{display:flex;justify-content:space-between;gap:10px}
+.sum .t{font-weight:800;font-size:18px;border-top:1px solid var(--line);margin-top:6px;padding-top:6px}
+.acts{display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap}
+.bk{border:1px solid var(--line);border-radius:14px;padding:14px 16px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center}
+.bk .r{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.st{font-size:13px;font-weight:700;border-radius:999px;padding:3px 10px;background:var(--pan)}
+.st.pending{background:#ffe1d3;color:#7a2a0a}.st.accepted{background:#d4f2dc;color:#155c2b}.st.declined,.st.cancelled{background:var(--pan);color:var(--mut)}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#151515;color:#fff;padding:12px 18px;border-radius:10px;font-size:15px;display:none;z-index:9;max-width:calc(100vw - 32px)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><div class="hd">
+  <div class="logo"><i></i>NearHire</div>
+  <nav class="tabs" id="nav"></nav>
+</div></header>
+<div id="banner" hidden></div>
+<div id="view"><main class="one"><p>Loading…</p></main></div>
+
+<dialog id="dlg">
+  <form id="bf">
+    <div class="dh"><h2 id="bTitle">Book worker</h2><button type="button" id="bX" aria-label="Close">×</button></div>
+    <div class="db">
+      <p id="bSub" class="note" style="font-size:15px"></p>
+      <div class="row2">
+        <div><label for="bDate">Date</label><select id="bDate" class="f"></select></div>
+        <div><label for="bSlot">Slot</label><select id="bSlot" class="f"></select></div>
+      </div>
+      <div class="row2">
+        <div><label for="bHrs">Hours</label><select id="bHrs" class="f"><option>1</option><option>2</option><option>3</option><option selected>4</option></select></div>
+        <div><label for="bOffer">Your offer (₹ / hour)</label><input id="bOffer" class="f" type="number" min="50" step="10" inputmode="numeric"></div>
+      </div>
+      <label for="bSkill">Work needed</label>
+      <select id="bSkill" class="f"></select>
+      <label for="bNote">Notes for the worker</label>
+      <textarea id="bNote" class="f" rows="2" maxlength="200" placeholder="e.g. 2 ceiling fans to fix, 3rd floor, no lift"></textarea>
+      <div class="sum" id="bSum"></div>
+      <p class="err" id="bWarn"></p>
+      <div class="acts"><button type="button" class="btn g" id="bCancel">Cancel</button><button class="btn" id="bOk">Send booking request</button></div>
+    </div>
+  </form>
+</dialog>
+<div id="toast" role="status"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

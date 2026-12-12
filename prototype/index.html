@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NearHire worker booking</title>
+<meta name="claude:search" content="A clickable prototype of a marketplace app for finding nearby labourers and skilled workers such as electricians, plumbers, carpenters and cleaners. Users filter by sector, skill, hourly wage, distance and time slot, see workers on a distance radar, and book a slot with an offered wage. White and charcoal with a safety-orange accent, like a gig-work or home-services app.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121212);--ink:light-dark(#151515,#f1efea);--mut:light-dark(#5c5a55,#a9a69f);--pan:light-dark(#efede8,#1d1d1c);--line:light-dark(#dcd9d2,#33322f);--acc:#ff5a1f;--accInk:#151515;--ok:light-dark(#1d7a3a,#5fd37f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,sans-serif;overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+header{background:#151515;color:#f1efea;padding:18px max(4vw,16px)}
+.hd{max-width:1240px;margin:auto;display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between}
+.logo{font-weight:800;font-size:22px;display:flex;gap:10px;align-items:center}
+.logo i{width:30px;height:30px;border-radius:8px;background:var(--acc);display:inline-block;position:relative}
+.logo i::after{content:"";position:absolute;inset:8px;border:3px solid #151515;border-radius:50%}
+.loc{color:#c8c5be;font-size:15px}
+.loc b{color:#fff}
+.tabs{display:flex;gap:6px}
+.tabs button{background:transparent;border:1px solid #444;border-radius:999px;padding:8px 16px;min-height:44px;cursor:pointer;color:#f1efea}
+.tabs button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:var(--accInk);font-weight:600}
+.hero{background:var(--acc);color:var(--accInk);padding:22px max(4vw,16px)}
+.hero div{max-width:1240px;margin:auto}
+h1{font-size:clamp(30px,4.4vw,48px);line-height:1.05;margin:0 0 14px;font-weight:800;max-width:20ch}
+.q{display:flex;gap:8px;flex-wrap:wrap}
+.q input{flex:1 1 260px;border:2px solid #151515;border-radius:10px;padding:12px 14px;font-size:16px;background:#fff;color:#151515;min-height:48px}
+.q select{border:2px solid #151515;border-radius:10px;padding:10px;background:#fff;color:#151515;min-height:48px;font-size:16px}
+main{max-width:1240px;margin:auto;padding:24px max(4vw,16px) 48px;display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:28px}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
+aside{display:grid;gap:18px;align-content:start}
+.box{background:var(--pan);border-radius:14px;padding:16px}
+.box h2{font-size:17px;margin:0 0 10px}
+label{display:block;font-size:14px;color:var(--mut);margin:12px 0 4px}
+input[type=range]{width:100%;accent-color:var(--acc);min-height:32px}
+.val{float:right;color:var(--ink);font-weight:600}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid var(--line);background:var(--bg);border-radius:999px;padding:6px 12px;min-height:38px;cursor:pointer;font-size:14px}
+.chip[aria-pressed=true]{background:#151515;color:#fff;border-color:#151515}
+:root[data-theme=dark] .chip[aria-pressed=true]{background:#f1efea;color:#151515}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .chip[aria-pressed=true]{background:#f1efea;color:#151515}}
+select.f,input.f{width:100%;border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:10px;min-height:44px;font-size:16px}
+.slots{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.slots .chip{border-radius:10px;text-align:center;line-height:1.2}
+.slots small{display:block;font-size:13px;opacity:.75}
+#radar{width:100%;aspect-ratio:1;display:block}
+.note{font-size:13px;color:var(--mut);margin:8px 0 0}
+.bar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.bar h2{margin:0;font-size:22px}
+.list{display:grid;gap:12px}
+.card{border:1px solid var(--line);border-radius:14px;padding:16px;display:grid;grid-template-columns:56px minmax(0,1fr) auto;gap:14px;align-items:start;background:var(--bg)}
+.card.hl{border-color:var(--acc);box-shadow:0 0 0 2px var(--acc)}
+.av{width:56px;height:56px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:19px;color:#151515}
+.card h3{margin:0;font-size:18px}
+.meta{color:var(--mut);font-size:14px;display:flex;flex-wrap:wrap;gap:4px 12px;margin:2px 0 8px}
+.tags{display:flex;flex-wrap:wrap;gap:5px}
+.tag{font-size:13px;background:var(--pan);border-radius:6px;padding:2px 8px}
+.tag.m{background:var(--acc);color:var(--accInk)}
+.price{text-align:right}
+.price b{font-size:22px;display:block;line-height:1.1}
+.price span{font-size:13px;color:var(--mut)}
+.free{font-size:13px;font-weight:600;color:var(--ok);margin:6px 0}
+.busy{font-size:13px;color:var(--mut);margin:6px 0}
+.btn{background:var(--acc);color:var(--accInk);border:0;border-radius:10px;padding:10px 18px;min-height:44px;font-weight:700;cursor:pointer}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn.g{background:transparent;color:var(--ink);border:1px solid var(--line)}
+@media(max-width:560px){.card{grid-template-columns:48px minmax(0,1fr)}.av{width:48px;height:48px}.price{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;text-align:left;gap:10px}}
+.empty{border:2px dashed var(--line);border-radius:14px;padding:28px;text-align:center;color:var(--mut)}
+dialog{border:0;border-radius:16px;padding:0;width:min(520px,calc(100vw - 24px));background:var(--bg);color:var(--ink)}
+dialog::backdrop{background:#0009}
+.dh{background:#151515;color:#f1efea;padding:16px 20px;display:flex;justify-content:space-between;align-items:center}
+.dh h2{margin:0;font-size:20px}
+.dh button{background:none;border:0;color:#fff;font-size:26px;min-width:44px;min-height:44px;cursor:pointer}
+.db{padding:4px 20px 20px}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.sum{background:var(--pan);border-radius:10px;padding:12px;margin-top:14px;font-size:15px}
+.sum div{display:flex;justify-content:space-between;gap:10px}
+.sum .t{font-weight:800;font-size:18px;border-top:1px solid var(--line);margin-top:6px;padding-top:6px}
+.warn{color:#c2410c;font-size:14px;margin:8px 0 0}
+:root[data-theme=dark] .warn{color:#ff8a5b}
+.acts{display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap}
+.bk{border:1px solid var(--line);border-radius:14px;padding:14px 16px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center}
+.st{font-size:13px;font-weight:700;border-radius:999px;padding:3px 10px;background:var(--pan)}
+.st.p{background:#ffe1d3;color:#7a2a0a}.st.c{background:#d4f2dc;color:#155c2b}.st.x{background:var(--pan);color:var(--mut)}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#151515;color:#fff;padding:12px 18px;border-radius:10px;font-size:15px;display:none;z-index:9;max-width:calc(100vw - 32px)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><div class="hd">
+  <div class="logo"><i></i>NearHire</div>
+  <div class="loc">Your location: <b>Madhapur, Hyderabad</b></div>
+  <nav class="tabs"><button id="tFind" aria-pressed="true">Find workers</button><button id="tBk" aria-pressed="false">My bookings <span id="bkN"></span></button></nav>
+</div></header>
+
+<section class="hero" id="hero"><div>
+  <h1>Book skilled workers near you, by the hour</h1>
+  <div class="q">
+    <input id="q" type="search" placeholder="Search a skill or name: wiring, tiling, deep cleaning…" aria-label="Search workers">
+    <select id="sort" aria-label="Sort by"><option value="dist">Nearest first</option><option value="rate">Lowest wage</option><option value="rating">Top rated</option></select>
+  </div>
+</div></section>
+
+<main id="find">
+  <aside>
+    <div class="box">
+      <h2>When do you need them?</h2>
+      <label for="date">Date</label>
+      <select id="date" class="f"></select>
+      <label>Time slot</label>
+      <div class="slots" id="slots"></div>
+      <label><input type="checkbox" id="onlyFree" checked style="accent-color:var(--acc)"> Only show workers free then</label>
+    </div>
+    <div class="box">
+      <h2>Sector</h2>
+      <div class="chips" id="sectors"></div>
+      <label for="wage">Your max wage <span class="val" id="wageV"></span></label>
+      <input id="wage" type="range" min="100" max="700" step="10" value="700">
+      <label for="dist">Within distance <span class="val" id="distV"></span></label>
+      <input id="dist" type="range" min="1" max="15" step="1" value="10">
+    </div>
+    <div class="box">
+      <h2>Who's around you</h2>
+      <svg id="radar" viewBox="0 0 300 300" role="img" aria-label="Distance rings showing matching workers around your location"></svg>
+      <p class="note">Rings show distance, not streets. Tap a dot to find that worker.</p>
+    </div>
+  </aside>
+  <section>
+    <div class="bar"><h2 id="count"></h2><span class="note" style="margin:0">Sample workers for this prototype</span></div>
+    <div class="list" id="list"></div>
+  </section>
+</main>
+
+<main id="bookings" hidden style="grid-template-columns:minmax(0,1fr)">
+  <section>
+    <div class="bar"><h2>My bookings</h2></div>
+    <div class="list" id="bkList"></div>
+  </section>
+</main>
+
+<dialog id="dlg">
+  <form id="bf" method="dialog">
+    <div class="dh"><h2 id="bTitle">Book worker</h2><button type="button" id="bX" aria-label="Close">×</button></div>
+    <div class="db">
+      <p id="bSub" class="note" style="font-size:15px"></p>
+      <div class="row2">
+        <div><label for="bDate">Date</label><select id="bDate" class="f"></select></div>
+        <div><label for="bSlot">Slot</label><select id="bSlot" class="f"></select></div>
+      </div>
+      <div class="row2">
+        <div><label for="bHrs">Hours</label><select id="bHrs" class="f"><option>1</option><option>2</option><option>3</option><option selected>4</option></select></div>
+        <div><label for="bOffer">Your offer (₹ / hour)</label><input id="bOffer" class="f" type="number" min="50" step="10" inputmode="numeric"></div>
+      </div>
+      <label for="bSkill">Work needed</label>
+      <select id="bSkill" class="f"></select>
+      <label for="bNote">Notes for the worker</label>
+      <textarea id="bNote" class="f" rows="2" placeholder="e.g. 2 ceiling fans to fix, 3rd floor, no lift"></textarea>
+      <div class="sum" id="bSum"></div>
+      <p class="warn" id="bWarn" hidden></p>
+      <div class="acts"><button type="button" class="btn g" id="bCancel">Cancel</button><button class="btn" id="bOk">Send booking request</button></div>
+    </div>
+  </form>
+</dialog>
+<div id="toast" role="status"></div>
+
+<script>
+{
+const SECTORS={Electrician:'#ffd23f',Plumber:'#7cc6fe',Carpenter:'#e0a46a',Painter:'#f497c4',Mason:'#c9c2b6',Cleaning:'#9be7c4',Gardener:'#b5e48c','AC technician':'#a0c4ff',Driver:'#ffb38a',Cook:'#ffd6a5',Welder:'#d0b8ff'};
+const SLOTS=[{id:'m',n:'Morning',t:'8 am–12 pm'},{id:'a',n:'Afternoon',t:'12–4 pm'},{id:'e',n:'Evening',t:'4–8 pm'}];
+const W=[
+ ['Ravi Kumar','Electrician',['House wiring','Fan & light fitting','MCB / switchboard'],260,1.2,4.8,312,9,'Telugu, Hindi'],
+ ['Salma Begum','Cleaning',['Deep cleaning','Kitchen cleaning','Bathroom cleaning'],180,0.8,4.9,540,6,'Urdu, Telugu'],
+ ['Suresh Yadav','Plumber',['Leak repair','Tap & fitting','Pipeline work'],240,2.4,4.6,198,11,'Hindi, Telugu'],
+ ['Anil Reddy','Carpenter',['Furniture repair','Modular kitchen','Door & lock fitting'],320,3.1,4.7,260,14,'Telugu, English'],
+ ['Lakshmi Devi','Cook',['South Indian','North Indian','Party cooking'],220,1.9,4.8,410,8,'Telugu, Tamil'],
+ ['Imran Shaikh','AC technician',['AC servicing','Gas refill','Installation'],350,4.2,4.5,175,7,'Hindi, Urdu'],
+ ['Venkatesh N','Painter',['Interior painting','Texture walls','Waterproofing'],230,5.6,4.4,132,12,'Telugu, Kannada'],
+ ['Raju Naik','Mason',['Brickwork','Tiling','Plastering'],210,6.3,4.6,220,15,'Telugu, Hindi'],
+ ['Priya Sharma','Gardener',['Lawn care','Plant care','Terrace garden'],170,2.8,4.7,96,5,'Hindi, English'],
+ ['Mohan Lal','Driver',['Car driving','Outstation trips','Airport drop'],200,3.7,4.6,380,10,'Hindi, Telugu'],
+ ['Kiran Goud','Welder',['Gate & grill work','Arc welding','Fabrication'],300,7.9,4.3,88,9,'Telugu'],
+ ['Farhan Ali','Electrician',['Inverter setup','House wiring','CCTV fitting'],290,4.9,4.7,150,6,'Urdu, Hindi, English'],
+ ['Sunita Bai','Cleaning',['Sofa cleaning','Deep cleaning','Move-out cleaning'],200,3.3,4.5,265,4,'Hindi, Marathi'],
+ ['Ganesh P','Plumber',['Bathroom fitting','Water tank cleaning','Leak repair'],220,8.6,4.4,140,8,'Telugu'],
+ ['Joseph Thomas','Carpenter',['Wardrobes','Polishing','Furniture repair'],340,9.4,4.9,305,18,'Malayalam, English'],
+ ['Srinivas Rao','Painter',['Exterior painting','Interior painting','Wood polish'],250,11.2,4.6,190,13,'Telugu, English'],
+ ['Bhavani K','Cook',['Tiffin & breakfast','Diet meals','South Indian'],190,0.6,4.7,233,7,'Telugu'],
+ ['Arjun Singh','Mason',['Tiling','Granite fitting','Repair work'],240,12.8,4.5,118,10,'Hindi, Punjabi'],
+ ['Nagaraju M','AC technician',['AC servicing','Fridge repair','Washing machine'],280,2.1,4.4,160,6,'Telugu, Hindi'],
+ ['Deepa R','Gardener',['Landscaping','Plant care','Pest control (organic)'],210,6.8,4.8,74,9,'Telugu, Kannada']
+].map((a,i)=>({id:'w'+i,name:a[0],sec:a[1],skills:a[2],rate:a[3],dist:a[4],rating:a[5],jobs:a[6],exp:a[7],lang:a[8]}));
+
+const K='nearhire.bookings.v1';
+let bookings=[];try{bookings=JSON.parse(localStorage.getItem(K)||'[]')}catch(e){}
+const save=()=>{try{localStorage.setItem(K,JSON.stringify(bookings))}catch(e){}};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $=id=>document.getElementById(id);
+const pad=n=>String(n).padStart(2,'0');
+const today=new Date();today.setHours(0,0,0,0);
+const DAYS=[...Array(7)].map((_,i)=>{const d=new Date(today);d.setDate(d.getDate()+i);return{key:d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()),label:(i==0?'Today, ':i==1?'Tomorrow, ':'')+d.toLocaleDateString('en-IN',{weekday:'short',day:'numeric',month:'short'}),dow:d.getDay()}});
+const dayLabel=k=>(DAYS.find(d=>d.key==k)||{label:k}).label;
+const slotOf=id=>SLOTS.find(s=>s.id==id);
+const free=(w,dk,sl)=>{const d=DAYS.find(x=>x.key==dk);const n=+w.id.slice(1);const base=(n*7+d.dow*3+SLOTS.findIndex(s=>s.id==sl)*5)%5!==0;return base&&!bookings.some(b=>b.wid==w.id&&b.date==dk&&b.slot==sl&&b.status!='Cancelled')};
+const initials=n=>n.split(' ').map(x=>x[0]).slice(0,2).join('');
+
+const st={q:'',sec:new Set(),wage:700,dist:10,date:DAYS[0].key,slot:'a',onlyFree:true,sort:'dist',hl:null};
+
+$('date').innerHTML=DAYS.map(d=>`<option value="${d.key}">${d.label}</option>`).join('');
+$('sectors').innerHTML=Object.keys(SECTORS).map(s=>`<button class="chip" data-s="${s}" aria-pressed="false">${s}</button>`).join('');
+const drawSlots=()=>$('slots').innerHTML=SLOTS.map(s=>`<button class="chip" data-sl="${s.id}" aria-pressed="${st.slot==s.id}">${s.n}<small>${s.t}</small></button>`).join('');
+
+function matches(){
+  const q=st.q.trim().toLowerCase();
+  return W.filter(w=>(!st.sec.size||st.sec.has(w.sec))&&w.rate<=st.wage&&w.dist<=st.dist&&(!q||(w.name+' '+w.sec+' '+w.skills.join(' ')).toLowerCase().includes(q))&&(!st.onlyFree||free(w,st.date,st.slot)))
+   .sort((a,b)=>st.sort=='rate'?a.rate-b.rate:st.sort=='rating'?b.rating-a.rating:a.dist-b.dist);
+}
+
+function radar(list){
+  const R=140,max=st.dist,rings=[...new Set([1,3,5,10,15].filter(r=>r<=max).concat(max))];
+  let s=rings.map(r=>{const rr=R*r/max;return `<circle cx="150" cy="150" r="${rr}" fill="none" stroke="var(--line)" stroke-width="1.5"/><text x="${150+rr*.71+3}" y="${150-rr*.71-3}" font-size="12" fill="var(--mut)">${r} km</text>`}).join('');
+  s+=list.map(w=>{const n=+w.id.slice(1),a=n*2.4,rr=R*w.dist/max,x=150+rr*Math.cos(a),y=150+rr*Math.sin(a);
+    return `<g data-w="${w.id}" style="cursor:pointer"><circle cx="${x}" cy="${y}" r="${st.hl==w.id?11:8}" fill="${SECTORS[w.sec]}" stroke="${st.hl==w.id?'var(--acc)':'#151515'}" stroke-width="${st.hl==w.id?3:1.5}"><title>${esc(w.name)} · ${esc(w.sec)} · ${w.dist} km</title></circle></g>`}).join('');
+  s+=`<circle cx="150" cy="150" r="9" fill="var(--acc)" stroke="#151515" stroke-width="2"/><text x="150" y="176" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">You</text>`;
+  $('radar').innerHTML=s;
+}
+
+function render(){
+  $('wageV').textContent='₹'+st.wage+'/hr';$('distV').textContent=st.dist+' km';
+  document.querySelectorAll('#sectors .chip').forEach(b=>b.setAttribute('aria-pressed',st.sec.has(b.dataset.s)));
+  drawSlots();
+  const L=matches();
+  const sl=slotOf(st.slot);
+  $('count').textContent=`${L.length} worker${L.length==1?'':'s'} ${st.onlyFree?'free '+dayLabel(st.date).split(',')[0].toLowerCase()+' '+sl.n.toLowerCase():'nearby'}`;
+  const q=st.q.trim().toLowerCase();
+  $('list').innerHTML=L.length?L.map(w=>{const f=free(w,st.date,st.slot);return `<article class="card${st.hl==w.id?' hl':''}" id="c-${w.id}">
+    <div class="av" style="background:${SECTORS[w.sec]}">${esc(initials(w.name))}</div>
+    <div><h3>${esc(w.name)}</h3>
+      <div class="meta"><span>${esc(w.sec)}</span><span>${w.dist} km away</span><span>★ ${w.rating} (${w.jobs} jobs)</span><span>${w.exp} yrs exp</span><span>${esc(w.lang)}</span></div>
+      <div class="tags">${w.skills.map(s=>`<span class="tag${q&&s.toLowerCase().includes(q)?' m':''}">${esc(s)}</span>`).join('')}</div>
+      <p class="${f?'free':'busy'}">${f?'● Free':'Booked'} ${dayLabel(st.date).split(',')[0].toLowerCase()}, ${sl.n.toLowerCase()} (${sl.t})</p>
+    </div>
+    <div class="price"><div><b>₹${w.rate}</b><span>per hour</span></div><button class="btn" data-book="${w.id}">Book</button></div>
+  </article>`}).join(''):`<div class="empty"><b>No one matches yet.</b><br>Try a later slot, a higher wage or a wider distance.</div>`;
+  radar(L);
+  const act=bookings.filter(b=>b.status!='Cancelled').length;$('bkN').textContent=act?'('+act+')':'';
+}
+
+function renderBk(){
+  const L=[...bookings].sort((a,b)=>(a.date+a.slot).localeCompare(b.date+b.slot));
+  $('bkList').innerHTML=L.length?L.map(b=>{const w=W.find(x=>x.id==b.wid),s=slotOf(b.slot),cl=b.status=='Confirmed'?'c':b.status=='Cancelled'?'x':'p';return `<div class="bk">
+    <div><b>${esc(w.name)}</b> · ${esc(w.sec)} · ${esc(b.skill)}<br><span class="note" style="font-size:15px">${esc(dayLabel(b.date))}, ${s.n} ${s.t} · ${b.hrs} h at ₹${b.offer}/hr = <b>₹${b.offer*b.hrs}</b></span>${b.note?`<br><span class="note">“${esc(b.note)}”</span>`:''}</div>
+    <div style="display:flex;gap:8px;align-items:center"><span class="st ${cl}">${esc(b.status)}</span>${b.status!='Cancelled'?`<button class="btn g" data-cancel="${esc(b.id)}">Cancel</button>`:''}</div></div>`}).join(''):`<div class="empty"><b>No bookings yet.</b><br>Find a worker and send a booking request.</div>`;
+}
+
+let cur=null;
+function openBook(id){
+  cur=W.find(w=>w.id==id);
+  $('bTitle').textContent='Book '+cur.name;
+  $('bSub').textContent=`${cur.sec} · ${cur.dist} km away · asks ₹${cur.rate}/hr`;
+  $('bDate').innerHTML=DAYS.map(d=>`<option value="${d.key}"${d.key==st.date?' selected':''}>${d.label}</option>`).join('');
+  $('bSkill').innerHTML=cur.skills.map(s=>`<option>${esc(s)}</option>`).join('');
+  $('bOffer').value=Math.min(cur.rate,st.wage);$('bNote').value='';
+  fillSlots(st.slot);upd();$('dlg').showModal();
+}
+function fillSlots(pref){
+  const dk=$('bDate').value;
+  $('bSlot').innerHTML=SLOTS.map(s=>`<option value="${s.id}"${free(cur,dk,s.id)?'':' disabled'}${s.id==pref?' selected':''}>${s.n} ${s.t}${free(cur,dk,s.id)?'':' (booked)'}</option>`).join('');
+  if($('bSlot').selectedOptions[0]?.disabled){const o=[...$('bSlot').options].find(o=>!o.disabled);if(o)o.selected=true}
+}
+function upd(){
+  const o=+$('bOffer').value||0,h=+$('bHrs').value,fee=Math.round(o*h*0.05),ok=[...$('bSlot').options].some(x=>!x.disabled);
+  $('bSum').innerHTML=`<div><span>${h} h × ₹${o}</span><span>₹${o*h}</span></div><div><span>Platform fee (5%)</span><span>₹${fee}</span></div><div class="t"><span>You pay after the job</span><span>₹${o*h+fee}</span></div>`;
+  const w=$('bWarn');
+  if(!ok){w.hidden=false;w.textContent='Fully booked on this date. Pick another day.'}
+  else if(o<cur.rate*0.8){w.hidden=false;w.textContent=`Your offer is well below ₹${cur.rate}/hr; ${cur.name.split(' ')[0]} is likely to decline or counter.`}
+  else if(o<cur.rate){w.hidden=false;w.textContent=`Below the asking rate, so ${cur.name.split(' ')[0]} may send a counter-offer.`}
+  else w.hidden=true;
+  $('bOk').disabled=!ok||o<50;
+}
+const toast=m=>{const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',3200)};
+function view(v){$('find').hidden=v!='find';$('hero').hidden=v!='find';$('bookings').hidden=v=='find';$('tFind').setAttribute('aria-pressed',v=='find');$('tBk').setAttribute('aria-pressed',v!='find');if(v!='find')renderBk();if(location.hash!=='#'+(v=='find'?'':'bookings'))history.replaceState(null,'',v=='find'?' ':'#bookings')}
+
+$('q').oninput=e=>{st.q=e.target.value;render()};
+$('sort').onchange=e=>{st.sort=e.target.value;render()};
+$('date').onchange=e=>{st.date=e.target.value;render()};
+$('onlyFree').onchange=e=>{st.onlyFree=e.target.checked;render()};
+$('wage').oninput=e=>{st.wage=+e.target.value;render()};
+$('dist').oninput=e=>{st.dist=+e.target.value;render()};
+$('sectors').onclick=e=>{const b=e.target.closest('[data-s]');if(!b)return;const s=b.dataset.s;st.sec.has(s)?st.sec.delete(s):st.sec.add(s);render()};
+$('slots').onclick=e=>{const b=e.target.closest('[data-sl]');if(!b)return;st.slot=b.dataset.sl;render()};
+$('radar').onclick=e=>{const g=e.target.closest('[data-w]');if(!g)return;st.hl=g.dataset.w;render();$('c-'+st.hl)?.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'center'})};
+$('list').onclick=e=>{const b=e.target.closest('[data-book]');if(b)openBook(b.dataset.book)};
+$('bkList').onclick=e=>{const b=e.target.closest('[data-cancel]');if(!b)return;const x=bookings.find(k=>k.id==b.dataset.cancel);if(x){x.status='Cancelled';save();renderBk();render();toast('Booking cancelled')}};
+$('bDate').onchange=()=>{fillSlots($('bSlot').value);upd()};
+['bSlot','bHrs','bOffer'].forEach(i=>$(i).oninput=upd);
+$('bX').onclick=$('bCancel').onclick=()=>$('dlg').close();
+$('bf').onsubmit=e=>{e.preventDefault();if($('bOk').disabled)return;
+  const o=+$('bOffer').value,b={id:'b'+Date.now(),wid:cur.id,date:$('bDate').value,slot:$('bSlot').value,hrs:+$('bHrs').value,offer:o,skill:$('bSkill').value,note:$('bNote').value.trim().slice(0,200),status:o>=cur.rate?'Confirmed':'Awaiting worker',made:Date.now()};
+  bookings.push(b);save();$('dlg').close();render();
+  toast(b.status=='Confirmed'?`${cur.name} is booked for ${dayLabel(b.date)}, ${slotOf(b.slot).n.toLowerCase()}`:`Request sent. ${cur.name.split(' ')[0]} will accept or counter your ₹${o}/hr offer`)};
+$('tFind').onclick=()=>view('find');$('tBk').onclick=()=>view('bookings');
+addEventListener('hashchange',()=>view(location.hash=='#bookings'?'bookings':'find'));
+
+render();
+if(location.hash=='#bookings')view('bookings');
+}
+</script>
+</body>

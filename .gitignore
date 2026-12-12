@@ -1,0 +1,7 @@
+# Local backup copies (not needed on GitHub)
+backup-*/
+
+# Editor / OS files
+.vscode/
+.DS_Store
+Thumbs.db
