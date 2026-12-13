@@ -408,15 +408,19 @@ function placeJob(p, label) {
   }
   else render();
 }
-async function findAddress(text) {
+// The "pin placed" tip shows once. After that (or once a booking is sent) the pin and the
+// "Job location" text just update, without a pop-up every time.
+async function findAddress(text, btn) {
   text = (text || '').trim();
   if (text.length < 3) return toast('Type an address or landmark first.');
-  toast('Finding the address…');
+  const label = btn && btn.textContent;
+  if (btn) { btn.disabled = true; btn.textContent = 'Finding…'; }
   const p = await geocode(text);
+  if (btn) { btn.disabled = false; btn.textContent = label; }
   if (!p) return toast('Could not find that address. Try a nearby landmark or area name, or tap the map.');
   st.addrQ = text;
   placeJob(p, p.label);
-  toast('Pin placed at ' + p.label + '. Drag it if it is not exact.');
+  if (!st.pinTipShown) { st.pinTipShown = true; toast('Pin placed at ' + p.label + '. Drag it if it is not exact.'); }
   return p;
 }
 function whereText() {
@@ -755,8 +759,8 @@ document.addEventListener('click', async e => {
   if (d.act == 'install' && installEvt) { installEvt.prompt(); installEvt.userChoice.finally(() => { installEvt = null; renderNav(); }); return; }
   if (d.act == 'logout') { stopTrip(false); await api.signOut(); st.me = null; st.view = 'auth'; return refresh(); }
   if (d.act == 'home') { st.here = { lat:HOME.lat, lng:HOME.lng }; st.hereName = HOME.name; st.pinSet = false; st.addrQ = ''; if (maps.find) maps.find.fitted = false; return render(); }
-  if (d.act == 'findaddr') return findAddress(($('addrQ') || {}).value);
-  if (d.act == 'baddr') return findAddress($('bAddr').value);
+  if (d.act == 'findaddr') return findAddress(($('addrQ') || {}).value, t);
+  if (d.act == 'baddr') return findAddress($('bAddr').value, t);
   if (d.act == 'gps' || d.act == 'wgps' || d.act == 'bgps') {
     if (!navigator.geolocation) return toast('Location is not available on this device.');
     toast('Getting your location…');
@@ -836,7 +840,7 @@ document.addEventListener('submit', async e => {
       st.pinSet = true;
       if (p) { placeJob(p, p.label); $('bWarn').textContent = 'We placed the job pin from your address (see below). Check it, then tap the button again.'; return; }
     }
-    st.lastAddr = b.job_address;
+    st.lastAddr = b.job_address; st.pinTipShown = true;
     const phone = tel10($('bPhone').value);
     if (phone.length != 10) { $('bWarn').textContent = 'Enter your 10-digit mobile number so the worker can reach you.'; return; }
     $('bOk').disabled = true;
