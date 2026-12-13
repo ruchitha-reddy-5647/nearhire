@@ -23,6 +23,11 @@ Daily-wage and skilled workers (electricians, plumbers, cooks, cleaners, masons�
 - Both sides get **Call** and **WhatsApp** buttons (phone numbers stay private until then)
 - The customer marks the job done and gives a **1–5 star rating and review**, which updates the worker's rating
 
+**Map and live tracking**
+- A map shows nearby workers; the customer pins the exact job location and adds an address
+- Workers get one-tap Google Maps directions to the job
+- The worker taps "Start trip" and the customer watches them approach live, with distance and arrival time
+
 **Installable:** add NearHire to your phone's home screen like a normal app.
 
 ## How it works
@@ -51,7 +56,7 @@ prototype/              first clickable prototype (demo data only)
 
 ## Run it yourself
 1. Create a free project at supabase.com.
-2. In Supabase → SQL Editor, run `app/setup.sql`, then `app/fix-permissions.sql`, then `app/upgrade-1.sql`.
+2. In Supabase → SQL Editor, run `app/setup.sql`, then `app/fix-permissions.sql`, then `app/upgrade-1.sql` and `app/upgrade-2.sql`.
 3. In Authentication → Sign In / Providers → Email, turn off "Confirm email".
 4. Put your Project URL and publishable (anon) key in `app/config.js`.
 5. Open `app/index.html` in a browser, or drag the `app` folder onto https://app.netlify.com/drop.

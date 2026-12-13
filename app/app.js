@@ -211,7 +211,8 @@ const st = {
   q:'', sec:new Set(), wage:700, dist:10, date:DAYS[0].key, slot:'afternoon', onlyFree:true, sort:'dist', hl:null,
   here:{ lat:HOME.lat, lng:HOME.lng }, hereName:HOME.name,
   wLoc:null,
-  myPhone:'', contacts:{}, counterFor:null, rateFor:null, stars:5
+  myPhone:'', contacts:{}, counterFor:null, rateFor:null, stars:5,
+  mapFor:null, trip:null
 };
 const myWorker = () => st.me && st.workers.find(w => w.user_id == st.me.id);
 const workerById = id => st.workers.find(w => w.id == id);
@@ -235,6 +236,7 @@ function render() {
   const v = st.view;
   $('view').innerHTML = v == 'auth' ? vAuth() : v == 'find' ? vFind() : v == 'mine' ? vMine() : v == 'jobs' ? vJobs() : vProfile();
   if (v == 'find') fillResults();
+  if (v == 'mine' || v == 'jobs') drawBookingMaps();
 }
 
 function renderNav() {
@@ -301,7 +303,7 @@ function fillResults() {
       <div class="price"><div><b>₹${esc(w.rate)}</b><span>per hour</span></div><button class="btn" data-book="${esc(w.id)}">Book</button></div>
     </article>`;
   }).join('') : `<div class="empty"><b>No one matches yet.</b><br>Try another slot, a higher wage or a wider distance.</div>`;
-  drawRadar();
+  drawFindMap();
 }
 
 function vFind() {
@@ -327,31 +329,131 @@ function vFind() {
         <label for="dist">Within distance <span class="val" id="distV">${st.dist} km</span></label>
         <input id="dist" type="range" min="1" max="25" step="1" value="${st.dist}">
       </div>
-      <div class="box"><h2>Who's around you</h2>
-        <svg id="radar" viewBox="0 0 300 300" role="img" aria-label="Distance rings showing matching workers around you"></svg>
-        <p class="note">Near: ${esc(st.hereName)}. Rings show distance; tap a dot to see that worker.</p>
+      <div class="box"><h2>Where is the work?</h2>
+        <p style="margin:0">Job location: <b id="hereName">${esc(st.hereName)}</b></p>
+        <p class="note">Tap the map or drag the orange pin to the exact place. Workers get directions to it.</p>
         <button class="link" data-act="gps">Use my current location</button>${st.here.lat != HOME.lat ? ` · <button class="link" data-act="home">Back to demo area</button>` : ''}
       </div>
     </aside>
     <section>
-      <div class="bar"><h2 id="count"></h2></div>
+      <div id="fmap" class="ph mapbox">Loading map…</div>
+      <div class="bar" style="margin-top:14px"><h2 id="count"></h2></div>
       <div class="list" id="list"></div>
     </section>
   </main>`;
 }
 
-function drawRadar() {
-  const svg = $('radar'); if (!svg) return;
-  const R = 140, max = st.dist, rings = [...new Set([1, 3, 5, 10, 15, 20].filter(r => r < max).concat(max))];
-  let s = rings.map(r => { const rr = R * r / max; return `<circle cx="150" cy="150" r="${rr}" fill="none" stroke="var(--line)" stroke-width="1.5"/><text x="${150 + rr * .71 + 3}" y="${150 - rr * .71 - 3}" font-size="12" fill="var(--mut)">${r} km</text>`; }).join('');
-  s += st.list.map(w => {
-    // place the dot in the real direction of the worker
-    const a = Math.atan2(-(w.lat - st.here.lat), (w.lng - st.here.lng) * Math.cos(st.here.lat * Math.PI / 180));
-    const rr = R * Math.min(w.dist, max) / max, x = 150 + rr * Math.cos(a), y = 150 + rr * Math.sin(a), on = st.hl == w.id;
-    return `<g data-w="${esc(w.id)}" style="cursor:pointer"><circle cx="${x}" cy="${y}" r="${on ? 11 : 8}" fill="${color(w.sector)}" stroke="${on ? 'var(--acc)' : '#151515'}" stroke-width="${on ? 3 : 1.5}"><title>${esc(w.name)} · ${esc(w.sector)} · ${w.dist} km</title></circle></g>`;
-  }).join('');
-  s += `<circle cx="150" cy="150" r="9" fill="var(--acc)" stroke="#151515" stroke-width="2"/><text x="150" y="176" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">You</text>`;
-  svg.innerHTML = s;
+/* ---------------- Maps (Leaflet + OpenStreetMap, free, no key needed) ---------------- */
+// Each map is created once and kept, then moved into its placeholder every time the screen is redrawn.
+const maps = {};
+function useMap(phId, key, height, onCreate) {
+  if (!window.L) { const ph = $(phId); if (ph) ph.textContent = 'The map could not load. Check your internet connection.'; return null; }
+  let m = maps[key];
+  const ph = $(phId);
+  if (ph && ph.classList.contains('ph')) {
+    if (!m) { const el = document.createElement('div'); el.className = 'lmap'; m = maps[key] = { el, fitted:false }; }
+    m.el.style.height = height;
+    ph.replaceWith(m.el);
+    if (!m.map) {
+      m.map = L.map(m.el, { scrollWheelZoom:false }).setView([HOME.lat, HOME.lng], 13);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom:19, attribution:'© OpenStreetMap contributors' }).addTo(m.map);
+      m.layer = L.layerGroup().addTo(m.map);
+      if (onCreate) onCreate(m.map);
+    } else m.map.invalidateSize();
+  }
+  return m && m.map && document.body.contains(m.el) ? m : null;
+}
+// A round map marker with initials (no image files needed)
+const pin = (label, bg, cls) => L.divIcon({ className:'pin ' + (cls || ''), html:`<span style="background:${bg}">${esc(label)}</span>`, iconSize:[38, 38], iconAnchor:[19, 19], popupAnchor:[0, -18] });
+
+function setHere(p, name) {
+  st.here = { lat:p.lat, lng:p.lng }; st.hereName = name || 'pinned on the map';
+  const n = $('hereName'); if (n) n.textContent = st.hereName;
+  fillResults();
+}
+
+// Find screen: workers as pins, you (the job location) as a draggable orange pin
+function drawFindMap() {
+  const m = useMap('fmap', 'find', 'clamp(260px,45vh,420px)', map => {
+    map.on('click', e => setHere(e.latlng));
+    map.on('popupopen', e => { const b = e.popup.getElement().querySelector('[data-book]'); if (b) b.onclick = () => openBook(b.dataset.book); });
+  });
+  if (!m) return;
+  m.layer.clearLayers();
+  const here = [st.here.lat, st.here.lng];
+  const ring = L.circle(here, { radius: st.dist * 1000, color:'#ff5a1f', weight:1.5, fillOpacity:.06 }).addTo(m.layer);
+  L.marker(here, { draggable:true, zIndexOffset:1000, icon: pin('Job', '#ff5a1f', 'you') }).addTo(m.layer)
+    .bindTooltip('Job location: drag me').on('dragend', e => setHere(e.target.getLatLng()));
+  st.list.forEach(w => {
+    L.marker([w.lat, w.lng], { icon: pin(initials(w.name), color(w.sector)) }).addTo(m.layer)
+      .bindPopup(`<b>${esc(w.name)}</b><br>${esc(w.sector)} · ${w.dist} km · ₹${esc(w.rate)}/hr<br>${w.jobs ? '★ ' + esc(w.rating) : 'New'}<br><button class="btn" style="margin-top:8px;min-height:36px;padding:6px 14px" data-book="${esc(w.id)}">Book</button>`);
+  });
+  if (!m.fitted) { m.map.fitBounds(ring.getBounds(), { padding:[10, 10] }); m.fitted = true; }
+}
+
+// Booking card map: job location, the worker, and a dotted line between them
+function drawBookingMaps() {
+  st.bk.forEach(b => {
+    if (!$('bmap-' + b.id)) return;
+    const m = useMap('bmap-' + b.id, 'b' + b.id, '260px'); if (!m) return;
+    m.layer.clearLayers();
+    const w = workerById(b.worker_id) || {}, pts = [], live = b.worker_lat != null;
+    if (b.job_lat != null) { pts.push([b.job_lat, b.job_lng]); L.marker(pts[0], { icon: pin('Job', '#ff5a1f', 'you') }).addTo(m.layer).bindTooltip(b.job_address || 'Job location'); }
+    const wp = live ? [b.worker_lat, b.worker_lng] : (w.lat != null ? [w.lat, w.lng] : null);
+    if (wp) { pts.push(wp); L.marker(wp, { icon: pin(initials(w.name), color(w.sector), live && b.tracking ? 'live' : '') }).addTo(m.layer).bindTooltip(live ? (b.tracking ? 'Live location' : 'Last shared location') : 'Usual work area'); }
+    if (pts.length == 2) L.polyline(pts, { color:'#151515', weight:2, dashArray:'6 6' }).addTo(m.layer);
+    if (pts.length && (!m.fitted || b.tracking)) { m.map.fitBounds(pts, { padding:[40, 40], maxZoom:15, animate:false }); m.fitted = true; }
+  });
+}
+
+// "Suresh is 2.1 km away · about 7 min" for the customer
+function tripLine(b, w) {
+  if (b.worker_lat == null || b.job_lat == null) return '';
+  const d = km({ lat:b.worker_lat, lng:b.worker_lng }, { lat:b.job_lat, lng:b.job_lng }), first = String(w.name || 'Worker').split(' ')[0];
+  const ago = b.worker_loc_at ? Math.max(0, Math.round((Date.now() - new Date(b.worker_loc_at)) / 1000)) : null;
+  const when = ago == null ? '' : ago < 60 ? ` · updated ${ago} s ago` : ` · updated ${Math.round(ago / 60)} min ago`;
+  const self = w.self, eta = Math.max(1, Math.round(d / 20 * 60)); // about 20 km/h in city traffic
+  if (d < 0.15) return `<p class="trip">${self ? 'You have arrived' : esc(first) + ' has arrived'}${when}</p>`;
+  if (!b.tracking) return `<p class="trip off">Last shared location: ${d.toFixed(1)} km from the job${when}</p>`;
+  return self
+    ? `<p class="trip">Sharing live location: <b>${d.toFixed(1)} km</b> to the job, about <b>${eta} min</b>${when}</p>`
+    : `<p class="trip">${esc(first)} is on the way: <b>${d.toFixed(1)} km</b> away, about <b>${eta} min</b>${when}</p>`;
+}
+
+/* Worker trip: share live location (real GPS) or a simulated drive for the demo */
+function startTrip(b, simulate) {
+  stopTrip(false);
+  // Live mode: the realtime feed redraws both screens. Demo mode: redraw this screen ourselves.
+  const send = (lat, lng) => api.update(b.id, { worker_lat:lat, worker_lng:lng, worker_loc_at:new Date().toISOString(), tracking:true })
+    .then(() => { if (!LIVE && !formOpen()) refresh(); }).catch(e => toast(msg(e)));
+  if (simulate) {
+    const w = myWorker() || HOME, to = b.job_lat != null ? [b.job_lat, b.job_lng] : [HOME.lat, HOME.lng], from = [w.lat, w.lng];
+    let i = 0; const n = 12;
+    const tick = () => {
+      const f = i / n; send(from[0] + (to[0] - from[0]) * f, from[1] + (to[1] - from[1]) * f);
+      if (i++ >= n) { stopTrip(false); toast('Arrived at the job (simulated trip)'); }
+    };
+    st.trip = { id:b.id, timer:setInterval(tick, 4000) }; tick();
+    toast('Simulated trip started: your pin moves to the job over about 50 seconds');
+  } else {
+    if (!navigator.geolocation) return toast('Location is not available on this device. Try the simulated trip.');
+    let last = 0;
+    st.trip = { id:b.id, watch: navigator.geolocation.watchPosition(p => {
+      if (Date.now() - last < 8000) return; last = Date.now(); send(p.coords.latitude, p.coords.longitude);
+    }, () => { toast('Could not get your location. Allow location access, or use the simulated trip.'); stopTrip(false); }, { enableHighAccuracy:true, maximumAge:5000 }) };
+    toast('Sharing your live location with the customer');
+  }
+  st.mapFor = b.id; render();
+}
+function stopTrip(save) {
+  if (!st.trip) return;
+  const id = st.trip.id;
+  if (st.trip.watch != null) navigator.geolocation.clearWatch(st.trip.watch);
+  if (st.trip.timer) clearInterval(st.trip.timer);
+  st.trip = null;
+  api.update(id, { tracking:false }).then(() => { if (!LIVE && st.me) refresh(); }).catch(() => {});
+  if (save !== false) toast('Stopped sharing your location');
+  render();
 }
 
 // Call + WhatsApp buttons, shown only for confirmed bookings
@@ -373,24 +475,35 @@ function bookingRow(b, side) {
   const cancel = `<button class="btn g" data-st="cancelled" data-id="${id}">Cancel</button>`;
   let btns = '', more = '';
 
+  const hasLoc = b.job_lat != null;
+  const showMap = ACTIVE(b) && (st.mapFor == b.id || (b.status == 'accepted' && b.tracking));
+  const mapBtn = hasLoc && ACTIVE(b) ? `<button class="btn g" data-map="${id}">${showMap ? 'Hide map' : side == 'customer' && b.tracking ? 'Track ' + esc(first) : 'Map'}</button>` : '';
+  const dirBtn = hasLoc ? `<a class="btn k" href="https://www.google.com/maps/dir/?api=1&destination=${b.job_lat},${b.job_lng}" target="_blank" rel="noopener">Directions</a>` : '';
+  const onTrip = st.trip && st.trip.id == b.id;
+
   if (side == 'worker') {
-    if (b.status == 'pending') btns = `<button class="btn" data-st="accepted" data-id="${id}">Accept</button><button class="btn g" data-counter="${id}">Counter-offer</button><button class="btn g" data-st="declined" data-id="${id}">Decline</button>`;
-    else if (b.status == 'countered') btns = `<span class="note" style="margin:0">Waiting for ${esc(first)} to reply</span>`;
-    else if (b.status == 'accepted') btns = contactBtns(b) + cancel;
+    if (b.status == 'pending') btns = `<button class="btn" data-st="accepted" data-id="${id}">Accept</button><button class="btn g" data-counter="${id}">Counter-offer</button><button class="btn g" data-st="declined" data-id="${id}">Decline</button>` + mapBtn;
+    else if (b.status == 'countered') btns = `<span class="note" style="margin:0">Waiting for ${esc(first)} to reply</span>` + mapBtn;
+    else if (b.status == 'accepted') btns = contactBtns(b) + dirBtn
+      + (onTrip ? `<button class="btn" data-trip="stop">Stop sharing location</button>` : `<button class="btn" data-trip="${id}">Start trip</button><button class="btn g" data-sim="${id}">Simulate trip (demo)</button>`)
+      + mapBtn + cancel;
   } else {
-    if (b.status == 'pending') btns = cancel;
+    if (b.status == 'pending') btns = mapBtn + cancel;
     else if (b.status == 'countered') btns = `<button class="btn" data-acceptco="${id}">Accept ₹${esc(b.counter_offer)}/hr</button><button class="btn g" data-st="cancelled" data-id="${id}">Decline</button>`;
-    else if (b.status == 'accepted') btns = contactBtns(b) + `<button class="btn" data-rate="${id}">Job done? Rate ${esc(first)}</button>` + cancel;
+    else if (b.status == 'accepted') btns = contactBtns(b) + mapBtn + `<button class="btn" data-rate="${id}">Job done? Rate ${esc(first)}</button>` + cancel;
   }
+  if (b.job_address) more += `<p class="note" style="margin:6px 0 0">Address: ${esc(b.job_address)}</p>`;
+  if (b.status == 'accepted') more += tripLine(b, side == 'customer' ? w : { name:'You', self:true });
+  if (showMap) more += `<div id="bmap-${id}" class="ph mapbox" style="margin-top:10px">Loading map…</div>`;
   if (b.status == 'completed') more = `<p class="rated"><span class="stars">${starText(+b.stars || 0)}</span>${b.review ? ` “${esc(b.review)}”` : ''}</p>`;
 
   // Worker typing a counter-offer
-  if (side == 'worker' && st.counterFor == b.id) more = `<div class="inline">
+  if (side == 'worker' && st.counterFor == b.id) more += `<div class="inline">
       <label for="co-${id}">Your price (₹ / hour)</label>
       <div class="quick"><input id="co-${id}" class="f" style="max-width:160px" type="number" min="50" step="10" value="${esc(Math.max(w.rate || 0, b.offer))}">
       <button class="btn" data-cosend="${id}">Send counter-offer</button><button class="btn g" data-act="closeform">Back</button></div></div>`;
   // Customer rating the job
-  if (side == 'customer' && st.rateFor == b.id) more = `<div class="inline">
+  if (side == 'customer' && st.rateFor == b.id) more += `<div class="inline">
       <label>How was ${esc(first)}'s work?</label>
       <div class="quick">${[1, 2, 3, 4, 5].map(n => `<button class="star" data-star="${n}" aria-label="${n} star${n > 1 ? 's' : ''}" aria-pressed="${n <= st.stars}">★</button>`).join('')}</div>
       <label for="rv-${id}">Review (optional)</label><textarea id="rv-${id}" class="f" rows="2" maxlength="300" placeholder="On time, fixed the leak quickly…"></textarea>
@@ -475,6 +588,8 @@ function openBook(id) {
   $('bDate').innerHTML = DAYS.map(d => `<option value="${d.key}"${d.key == st.date ? ' selected' : ''}>${d.label}</option>`).join('');
   $('bSkill').innerHTML = (cur.skills || []).map(s => `<option>${esc(s)}</option>`).join('') || '<option>General work</option>';
   $('bOffer').value = Math.min(cur.rate, st.wage); $('bNote').value = ''; $('bPhone').value = st.myPhone || '';
+  $('bAddr').value = st.lastAddr || '';
+  $('bWhere').textContent = `Job location: ${st.hereName} (${km(st.here, cur).toFixed(1)} km from ${cur.name.split(' ')[0]}). Change it on the map before booking.`;
   fillSlots(st.slot); upd(); $('dlg').showModal();
 }
 function fillSlots(pref) {
@@ -533,15 +648,19 @@ document.addEventListener('click', async e => {
     return refresh();
   }
   if (d.act == 'closeform') { st.counterFor = st.rateFor = null; return render(); }
+  // Maps and trips
+  if (d.map) { st.mapFor = st.mapFor == d.map ? null : d.map; return render(); }
+  if (d.trip) { if (d.trip == 'stop') return stopTrip(true); const b = st.bk.find(x => x.id == d.trip); return b && startTrip(b, false); }
+  if (d.sim) { const b = st.bk.find(x => x.id == d.sim); return b && startTrip(b, true); }
   if (d.act == 'install' && installEvt) { installEvt.prompt(); installEvt.userChoice.finally(() => { installEvt = null; renderNav(); }); return; }
-  if (d.act == 'logout') { await api.signOut(); st.me = null; st.view = 'auth'; return refresh(); }
-  if (d.act == 'home') { st.here = { lat:HOME.lat, lng:HOME.lng }; st.hereName = HOME.name; return render(); }
+  if (d.act == 'logout') { stopTrip(false); await api.signOut(); st.me = null; st.view = 'auth'; return refresh(); }
+  if (d.act == 'home') { st.here = { lat:HOME.lat, lng:HOME.lng }; st.hereName = HOME.name; if (maps.find) maps.find.fitted = false; return render(); }
   if (d.act == 'gps' || d.act == 'wgps') {
     if (!navigator.geolocation) return toast('Location is not available on this device.');
     toast('Getting your location…');
     navigator.geolocation.getCurrentPosition(p => {
       const loc = { lat:p.coords.latitude, lng:p.coords.longitude };
-      if (d.act == 'gps') { st.here = loc; st.hereName = 'your current location'; toast('Showing workers near you'); }
+      if (d.act == 'gps') { st.here = loc; st.hereName = 'your current location'; if (maps.find) maps.find.fitted = false; toast('Showing workers near you'); }
       else { st.wLoc = loc; toast('Location set'); }
       render();
     }, () => toast('Could not get location. Allow location access, or use the demo area.'), { timeout:10000 });
@@ -554,7 +673,7 @@ document.addEventListener('input', e => {
   const id = e.target.id;
   if (id == 'q') { st.q = e.target.value; fillResults(); }
   if (id == 'wage') { st.wage = +e.target.value; fillResults(); }
-  if (id == 'dist') { st.dist = +e.target.value; fillResults(); }
+  if (id == 'dist') { st.dist = +e.target.value; if (maps.find) maps.find.fitted = false; fillResults(); }
 });
 document.addEventListener('change', e => {
   const id = e.target.id;
@@ -600,7 +719,10 @@ document.addEventListener('submit', async e => {
   }
   if (e.target.id == 'bf') {
     if ($('bOk').disabled) return;
-    const b = { worker_id: cur.id, date: $('bDate').value, slot: $('bSlot').value, hours: +$('bHrs').value, offer: +$('bOffer').value, skill: $('bSkill').value, note: $('bNote').value.trim().slice(0, 200), customer_name: st.me.name };
+    const b = { worker_id: cur.id, date: $('bDate').value, slot: $('bSlot').value, hours: +$('bHrs').value, offer: +$('bOffer').value, skill: $('bSkill').value, note: $('bNote').value.trim().slice(0, 200), customer_name: st.me.name,
+      job_lat: st.here.lat, job_lng: st.here.lng, job_address: $('bAddr').value.trim().slice(0, 200) };
+    if (!b.job_address) { $('bWarn').textContent = 'Add the address or a landmark so the worker can find the place.'; return; }
+    st.lastAddr = b.job_address;
     const phone = tel10($('bPhone').value);
     if (phone.length != 10) { $('bWarn').textContent = 'Enter your 10-digit mobile number so the worker can reach you.'; return; }
     $('bOk').disabled = true;

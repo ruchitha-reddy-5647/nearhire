@@ -11,6 +11,7 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="NearHire">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;800&display=swap" rel="stylesheet">
 <style>
@@ -108,6 +109,16 @@ dialog::backdrop{background:#0009}
 .st{font-size:13px;font-weight:700;border-radius:999px;padding:3px 10px;background:var(--pan)}
 .st.pending,.st.countered{background:#ffe1d3;color:#7a2a0a}.st.accepted,.st.completed{background:#d4f2dc;color:#155c2b}.st.declined,.st.cancelled{background:var(--pan);color:var(--mut)}
 a.btn{display:inline-flex;align-items:center;text-decoration:none}
+.mapbox{background:var(--pan);border-radius:14px;min-height:120px;display:grid;place-items:center;color:var(--mut)}
+.lmap{width:100%;border-radius:14px;z-index:0;border:1px solid var(--line)}
+.pin span{display:grid;place-items:center;width:38px;height:38px;border-radius:50%;border:2px solid #151515;font:700 13px/1 Archivo,system-ui,sans-serif;color:#151515;box-shadow:0 2px 6px #0005}
+.pin.you span{border-color:#fff;outline:2px solid #151515}
+.pin.live span{animation:pulse 1.6s infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 #ff5a1f99}70%{box-shadow:0 0 0 14px #ff5a1f00}100%{box-shadow:0 0 0 0 #ff5a1f00}}
+@media(prefers-reduced-motion:reduce){.pin.live span{animation:none}}
+.leaflet-popup-content{font:15px/1.4 Archivo,system-ui,sans-serif}
+.trip{margin:8px 0 0;font-size:15px;background:#d4f2dc;color:#155c2b;border-radius:8px;padding:6px 10px}
+.trip.off{background:var(--pan);color:var(--mut)}
 .bkm{flex:1 1 320px}
 .inline{background:var(--pan);border-radius:10px;padding:4px 12px 12px;margin-top:10px}
 .star{background:none;border:0;font-size:30px;line-height:1;min-width:44px;min-height:44px;cursor:pointer;color:var(--line)}
@@ -144,6 +155,9 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none}
       </div>
       <label for="bSkill">Work needed</label>
       <select id="bSkill" class="f"></select>
+      <label for="bAddr">Address or landmark for the worker</label>
+      <input id="bAddr" class="f" maxlength="200" autocomplete="street-address" placeholder="Flat 302, Sai Residency, near Image Hospital">
+      <p class="note" id="bWhere"></p>
       <label for="bPhone">Your mobile number (shared only after the worker accepts)</label>
       <input id="bPhone" class="f" type="tel" inputmode="tel" autocomplete="tel" placeholder="98765 43210">
       <label for="bNote">Notes for the worker</label>
@@ -157,6 +171,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none}
 <div id="toast" role="status"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="config.js"></script>
 <script src="app.js"></script>
 </body>
