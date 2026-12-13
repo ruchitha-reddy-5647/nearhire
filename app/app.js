@@ -375,9 +375,12 @@ function setHere(p, name) {
 }
 
 // Address search: turns a typed address or landmark into a map position.
-// Free services, no key: Photon first (prefers places near the current pin), then OpenStreetMap Nominatim.
+// Free services, no key, tried in order: Esri World Geocoder (same provider as the map tiles, prefers places
+// near the current pin), then Photon, then OpenStreetMap Nominatim. Each gets 6 seconds, so one slow or
+// broken service never freezes the search.
 // Full addresses like "Flat 302, Sai Residency, near Image Hospital" often fail, so it retries with the
 // first part dropped each time, ending with just the landmark.
+const getJSON = url => fetch(url, window.AbortSignal && AbortSignal.timeout ? { signal: AbortSignal.timeout(6000) } : {}).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
 async function geocode(text) {
   const parts = text.split(',').map(s => s.replace(/^\s*(near|opp\.?|opposite|beside|behind|next to)\s+/i, '').trim()).filter(Boolean);
   const tries = [];
@@ -386,13 +389,18 @@ async function geocode(text) {
   const near = f => km(st.here, { lat:f.geometry.coordinates[1], lng:f.geometry.coordinates[0] });
   for (const q of tries) {
     try {
-      const r = await fetch(`https://photon.komoot.io/api/?limit=5&lat=${st.here.lat}&lon=${st.here.lng}&q=${encodeURIComponent(q)}`).then(r => r.json());
+      const r = await getJSON(`https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?f=json&maxLocations=1&countryCode=IND&outFields=PlaceName,Place_addr&location=${st.here.lng},${st.here.lat}&SingleLine=${encodeURIComponent(q)}`);
+      const c = (r.candidates || [])[0];
+      if (c && c.score >= 75) { const a = c.attributes || {}; return { lat:c.location.y, lng:c.location.x, label:[a.PlaceName, a.Place_addr || c.address].filter(Boolean).join(', ').split(',').map(s => s.trim()).filter((s, i, all) => s && all.indexOf(s) == i).slice(0, 3).join(', ') }; }
+    } catch (e) {}
+    try {
+      const r = await getJSON(`https://photon.komoot.io/api/?limit=5&lat=${st.here.lat}&lon=${st.here.lng}&q=${encodeURIComponent(q)}`);
       const inIndia = (r.features || []).filter(f => f.properties.countrycode == 'IN');
       const f = inIndia.find(f => near(f) < 40) || inIndia[0];
       if (f) { const p = f.properties; return { lat:f.geometry.coordinates[1], lng:f.geometry.coordinates[0], label:[p.name, p.street, p.locality || p.district, p.city].filter(Boolean).slice(0, 3).join(', ') }; }
     } catch (e) {}
     try {
-      const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=in&q=${encodeURIComponent(q)}`).then(r => r.json());
+      const r = await getJSON(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=in&q=${encodeURIComponent(q)}`);
       if (r[0]) return { lat:+r[0].lat, lng:+r[0].lon, label:r[0].display_name.split(',').slice(0, 3).join(',') };
     } catch (e) {}
   }
