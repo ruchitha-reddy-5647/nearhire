@@ -355,8 +355,9 @@ function useMap(phId, key, height, onCreate) {
     m.el.style.height = height;
     ph.replaceWith(m.el);
     if (!m.map) {
-      m.map = L.map(m.el, { scrollWheelZoom:false }).setView([HOME.lat, HOME.lng], 13);
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom:19, attribution:'© OpenStreetMap contributors' }).addTo(m.map);
+      m.map = L.map(m.el, { scrollWheelZoom:false, zoomSnap:0.5 }).setView([HOME.lat, HOME.lng], 13);
+      // Esri World Street Map tiles: free to use with attribution, no key, work from a file and from the website
+      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', { maxZoom:19, attribution:'Tiles © Esri, HERE, Garmin, © OpenStreetMap contributors' }).addTo(m.map);
       m.layer = L.layerGroup().addTo(m.map);
       if (onCreate) onCreate(m.map);
     } else m.map.invalidateSize();
