@@ -211,7 +211,7 @@ const st = {
   q:'', sec:new Set(), wage:700, dist:10, date:DAYS[0].key, slot:'afternoon', onlyFree:true, sort:'dist', hl:null,
   here:{ lat:HOME.lat, lng:HOME.lng }, hereName:HOME.name,
   wLoc:null,
-  myPhone:'', contacts:{}, counterFor:null, rateFor:null, stars:5,
+  myPhone:'', contacts:{}, counterFor:null, rateFor:null, stars:0,
   mapFor:null, trip:null
 };
 const myWorker = () => st.me && st.workers.find(w => w.user_id == st.me.id);
@@ -532,12 +532,14 @@ function bookingRow(b, side) {
   } else {
     if (b.status == 'pending') btns = mapBtn + cancel;
     else if (b.status == 'countered') btns = `<button class="btn" data-acceptco="${id}">Accept ₹${esc(b.counter_offer)}/hr</button><button class="btn g" data-st="cancelled" data-id="${id}">Decline</button>`;
-    else if (b.status == 'accepted') btns = contactBtns(b) + mapBtn + `<button class="btn" data-rate="${id}">Job done? Rate ${esc(first)}</button>` + cancel;
+    else if (b.status == 'accepted') btns = contactBtns(b) + mapBtn + `<button class="btn" data-rate="${id}">Job done</button>` + cancel;
   }
   if (b.job_address) more += `<p class="note" style="margin:6px 0 0">Address: ${esc(b.job_address)}</p>`;
   if (b.status == 'accepted') more += tripLine(b, side == 'customer' ? w : { name:'You', self:true });
   if (showMap) more += `<div id="bmap-${id}" class="ph mapbox" style="margin-top:10px">Loading map…</div>`;
-  if (b.status == 'completed') more = `<p class="rated"><span class="stars">${starText(+b.stars || 0)}</span>${b.review ? ` “${esc(b.review)}”` : ''}</p>`;
+  if (b.status == 'completed') more = b.stars
+    ? `<p class="rated"><span class="stars">${starText(+b.stars)}</span>${b.review ? ` “${esc(b.review)}”` : ''}</p>`
+    : `<p class="note" style="margin:8px 0 0">Not rated</p>`;
 
   // Worker typing a counter-offer
   if (side == 'worker' && st.counterFor == b.id) more += `<div class="inline">
@@ -546,10 +548,10 @@ function bookingRow(b, side) {
       <button class="btn" data-cosend="${id}">Send counter-offer</button><button class="btn g" data-act="closeform">Back</button></div></div>`;
   // Customer rating the job
   if (side == 'customer' && st.rateFor == b.id) more += `<div class="inline">
-      <label>How was ${esc(first)}'s work?</label>
+      <label>Is the job finished? Rate ${esc(first)}'s work (optional)</label>
       <div class="quick">${[1, 2, 3, 4, 5].map(n => `<button class="star" data-star="${n}" aria-label="${n} star${n > 1 ? 's' : ''}" aria-pressed="${n <= st.stars}">★</button>`).join('')}</div>
       <label for="rv-${id}">Review (optional)</label><textarea id="rv-${id}" class="f" rows="2" maxlength="300" placeholder="On time, fixed the leak quickly…"></textarea>
-      <div class="quick"><button class="btn" data-ratesend="${id}">Submit rating</button><button class="btn g" data-act="closeform">Back</button></div></div>`;
+      <div class="quick"><button class="btn" data-ratesend="${id}">Submit rating</button><button class="btn g" data-done="${id}">Mark done without rating</button><button class="btn g" data-act="closeform">Back</button></div></div>`;
 
   const lbl = {
     pending: side == 'worker' ? 'New request' : 'Waiting for worker',
@@ -683,10 +685,16 @@ document.addEventListener('click', async e => {
     return refresh();
   }
   // Customer: rate a finished job
-  if (d.rate) { st.rateFor = d.rate; st.counterFor = null; st.stars = 5; return render(); }
+  if (d.rate) { st.rateFor = d.rate; st.counterFor = null; st.stars = 0; return render(); }
   if (d.star) { st.stars = +d.star; document.querySelectorAll('[data-star]').forEach(x => x.setAttribute('aria-pressed', +x.dataset.star <= st.stars)); return; }
   if (d.ratesend) {
-    try { await api.rate(d.ratesend, st.stars, (($('rv-' + d.ratesend) || {}).value || '').trim()); st.rateFor = null; toast('Thanks! Your rating is saved.'); } catch (err) { toast(msg(err)); }
+    if (!st.stars) return toast('Tap the stars to rate, or choose "Mark done without rating".');
+    try { await api.rate(d.ratesend, st.stars, (($('rv-' + d.ratesend) || {}).value || '').trim()); st.rateFor = null; toast('Thanks! Job marked done and your rating is saved.'); } catch (err) { toast(msg(err)); }
+    return refresh();
+  }
+  // Rating is optional: finish the job without stars
+  if (d.done) {
+    try { await api.update(d.done, { status:'completed' }); st.rateFor = null; toast('Job marked as done.'); } catch (err) { toast(msg(err)); }
     return refresh();
   }
   if (d.act == 'closeform') { st.counterFor = st.rateFor = null; return render(); }
@@ -795,7 +803,7 @@ api.listen(async () => {
       if (!was && b.status == 'pending') toast(`New request from ${cn}!`);
       else if (was == 'countered' && b.status == 'accepted') toast(`${cn} accepted your price of ₹${b.offer}/hr`);
       else if (was && was != b.status && b.status == 'cancelled') toast(`${cn} cancelled the booking`);
-      else if (was && was != b.status && b.status == 'completed') toast(`${cn} rated you ${b.stars} ★`);
+      else if (was && was != b.status && b.status == 'completed') toast(b.stars ? `${cn} rated you ${b.stars} ★` : `${cn} marked the job as done`);
     } else if (was && was != b.status) {
       toast({ countered:`${wn} sent a counter-offer: ₹${b.counter_offer}/hr`, accepted:`${wn} accepted your booking!`, declined:`${wn} declined your request`, cancelled:`${wn} cancelled the booking` }[b.status] || `${wn} updated your booking`);
     }

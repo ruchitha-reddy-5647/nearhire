@@ -21,7 +21,7 @@ Daily-wage and skilled workers (electricians, plumbers, cooks, cleaners, masons�
 
 **After a booking is confirmed**
 - Both sides get **Call** and **WhatsApp** buttons (phone numbers stay private until then)
-- The customer marks the job done and gives a **1–5 star rating and review**, which updates the worker's rating
+- The customer marks the job done and can optionally give a **1–5 star rating and review**, which updates the worker's rating
 
 **Map and live tracking**
 - A map shows nearby workers; the customer pins the exact job location and adds an address
