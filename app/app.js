@@ -331,7 +331,8 @@ function vFind() {
       </div>
       <div class="box"><h2>Where is the work?</h2>
         <p style="margin:0">Job location: <b id="hereName">${esc(st.hereName)}</b></p>
-        <p class="note">Tap the map or drag the orange pin to the exact place. Workers get directions to it.</p>
+        <div class="srch"><input id="addrQ" class="f" maxlength="200" autocomplete="street-address" placeholder="Type an address or landmark" value="${esc(st.addrQ || '')}" aria-label="Address or landmark"><button class="btn k" data-act="findaddr">Find</button></div>
+        <p class="note">Or tap the map, or drag the orange pin to the exact place. Workers get directions to it.</p>
         <button class="link" data-act="gps">Use my current location</button>${st.here.lat != HOME.lat ? ` · <button class="link" data-act="home">Back to demo area</button>` : ''}
       </div>
     </aside>
@@ -368,9 +369,58 @@ function useMap(phId, key, height, onCreate) {
 const pin = (label, bg, cls) => L.divIcon({ className:'pin ' + (cls || ''), html:`<span style="background:${bg}">${esc(label)}</span>`, iconSize:[38, 38], iconAnchor:[19, 19], popupAnchor:[0, -18] });
 
 function setHere(p, name) {
-  st.here = { lat:p.lat, lng:p.lng }; st.hereName = name || 'pinned on the map';
+  st.here = { lat:p.lat, lng:p.lng }; st.hereName = name || 'pinned on the map'; st.pinSet = true;
   const n = $('hereName'); if (n) n.textContent = st.hereName;
   fillResults();
+}
+
+// Address search: turns a typed address or landmark into a map position.
+// Free services, no key: Photon first (prefers places near the current pin), then OpenStreetMap Nominatim.
+// Full addresses like "Flat 302, Sai Residency, near Image Hospital" often fail, so it retries with the
+// first part dropped each time, ending with just the landmark.
+async function geocode(text) {
+  const parts = text.split(',').map(s => s.replace(/^\s*(near|opp\.?|opposite|beside|behind|next to)\s+/i, '').trim()).filter(Boolean);
+  const tries = [];
+  for (let i = 0; i < parts.length && tries.length < 3; i++) tries.push(parts.slice(i).join(', '));
+  if (!tries.length) return null;
+  const near = f => km(st.here, { lat:f.geometry.coordinates[1], lng:f.geometry.coordinates[0] });
+  for (const q of tries) {
+    try {
+      const r = await fetch(`https://photon.komoot.io/api/?limit=5&lat=${st.here.lat}&lon=${st.here.lng}&q=${encodeURIComponent(q)}`).then(r => r.json());
+      const inIndia = (r.features || []).filter(f => f.properties.countrycode == 'IN');
+      const f = inIndia.find(f => near(f) < 40) || inIndia[0];
+      if (f) { const p = f.properties; return { lat:f.geometry.coordinates[1], lng:f.geometry.coordinates[0], label:[p.name, p.street, p.locality || p.district, p.city].filter(Boolean).slice(0, 3).join(', ') }; }
+    } catch (e) {}
+    try {
+      const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=in&q=${encodeURIComponent(q)}`).then(r => r.json());
+      if (r[0]) return { lat:+r[0].lat, lng:+r[0].lon, label:r[0].display_name.split(',').slice(0, 3).join(',') };
+    } catch (e) {}
+  }
+  return null;
+}
+// Move the job pin to a found place or GPS position, on the find screen and in the booking form
+function placeJob(p, label) {
+  st.here = { lat:p.lat, lng:p.lng }; st.hereName = label; st.pinSet = true;
+  if (maps.find) maps.find.fitted = false;
+  if ($('dlg').open) {
+    $('bWhere').textContent = whereText();
+    if (st.view == 'find') { const n = $('hereName'); if (n) n.textContent = label; fillResults(); }
+  }
+  else render();
+}
+async function findAddress(text) {
+  text = (text || '').trim();
+  if (text.length < 3) return toast('Type an address or landmark first.');
+  toast('Finding the address…');
+  const p = await geocode(text);
+  if (!p) return toast('Could not find that address. Try a nearby landmark or area name, or tap the map.');
+  st.addrQ = text;
+  placeJob(p, p.label);
+  toast('Pin placed at ' + p.label + '. Drag it if it is not exact.');
+  return p;
+}
+function whereText() {
+  return `Job location: ${st.hereName} (${km(st.here, cur).toFixed(1)} km from ${cur.name.split(' ')[0]}). Not right? Use the buttons above, or drag the pin on the map.`;
 }
 
 // Find screen: workers as pins, you (the job location) as a draggable orange pin
@@ -632,8 +682,8 @@ function openBook(id) {
   $('bDate').innerHTML = DAYS.map(d => `<option value="${d.key}"${d.key == st.date ? ' selected' : ''}>${d.label}</option>`).join('');
   $('bSkill').innerHTML = (cur.skills || []).map(s => `<option>${esc(s)}</option>`).join('') || '<option>General work</option>';
   $('bOffer').value = Math.min(cur.rate, st.wage); $('bNote').value = ''; $('bPhone').value = st.myPhone || '';
-  $('bAddr').value = st.lastAddr || '';
-  $('bWhere').textContent = `Job location: ${st.hereName} (${km(st.here, cur).toFixed(1)} km from ${cur.name.split(' ')[0]}). Change it on the map before booking.`;
+  $('bAddr').value = st.lastAddr || st.addrQ || '';
+  $('bWhere').textContent = whereText();
   fillSlots(st.slot); upd(); $('dlg').showModal();
 }
 function fillSlots(pref) {
@@ -704,21 +754,27 @@ document.addEventListener('click', async e => {
   if (d.sim) { const b = st.bk.find(x => x.id == d.sim); return b && startTrip(b, true); }
   if (d.act == 'install' && installEvt) { installEvt.prompt(); installEvt.userChoice.finally(() => { installEvt = null; renderNav(); }); return; }
   if (d.act == 'logout') { stopTrip(false); await api.signOut(); st.me = null; st.view = 'auth'; return refresh(); }
-  if (d.act == 'home') { st.here = { lat:HOME.lat, lng:HOME.lng }; st.hereName = HOME.name; if (maps.find) maps.find.fitted = false; return render(); }
-  if (d.act == 'gps' || d.act == 'wgps') {
+  if (d.act == 'home') { st.here = { lat:HOME.lat, lng:HOME.lng }; st.hereName = HOME.name; st.pinSet = false; st.addrQ = ''; if (maps.find) maps.find.fitted = false; return render(); }
+  if (d.act == 'findaddr') return findAddress(($('addrQ') || {}).value);
+  if (d.act == 'baddr') return findAddress($('bAddr').value);
+  if (d.act == 'gps' || d.act == 'wgps' || d.act == 'bgps') {
     if (!navigator.geolocation) return toast('Location is not available on this device.');
     toast('Getting your location…');
     navigator.geolocation.getCurrentPosition(p => {
       const loc = { lat:p.coords.latitude, lng:p.coords.longitude };
-      if (d.act == 'gps') { st.here = loc; st.hereName = 'your current location'; if (maps.find) maps.find.fitted = false; toast('Showing workers near you'); }
-      else { st.wLoc = loc; toast('Location set'); }
-      render();
-    }, () => toast('Could not get location. Allow location access, or use the demo area.'), { timeout:10000 });
+      if (d.act == 'wgps') { st.wLoc = loc; toast('Location set'); return render(); }
+      placeJob(loc, 'your current location');
+      toast(d.act == 'gps' ? 'Showing workers near you' : 'Job pin set to your current location');
+    }, () => toast('Could not get location. Allow location access, or type the address.'), { timeout:15000, enableHighAccuracy:true, maximumAge:30000 });
     return;
   }
   if (d.act == 'wdemo') { const i = Math.random() * 6.28, r = 1 + Math.random() * 4; st.wLoc = { lat: HOME.lat + r / 111 * Math.sin(i), lng: HOME.lng + r / 106 * Math.cos(i) }; return render(); }
 });
 
+// Enter in the address search box finds the address (and doesn't submit anything)
+document.addEventListener('keydown', e => {
+  if (e.key == 'Enter' && e.target.id == 'addrQ') { e.preventDefault(); findAddress(e.target.value); }
+});
 document.addEventListener('input', e => {
   const id = e.target.id;
   if (id == 'q') { st.q = e.target.value; fillResults(); }
@@ -772,6 +828,14 @@ document.addEventListener('submit', async e => {
     const b = { worker_id: cur.id, date: $('bDate').value, slot: $('bSlot').value, hours: +$('bHrs').value, offer: +$('bOffer').value, skill: $('bSkill').value, note: $('bNote').value.trim().slice(0, 200), customer_name: st.me.name,
       job_lat: st.here.lat, job_lng: st.here.lng, job_address: $('bAddr').value.trim().slice(0, 200) };
     if (!b.job_address) { $('bWarn').textContent = 'Add the address or a landmark so the worker can find the place.'; return; }
+    // The customer never placed the pin: try to place it from the written address, and let them check it first
+    if (!st.pinSet) {
+      $('bOk').disabled = true; $('bWarn').textContent = 'Finding the address on the map…';
+      const p = await geocode(b.job_address);
+      $('bOk').disabled = false; $('bWarn').textContent = '';
+      st.pinSet = true;
+      if (p) { placeJob(p, p.label); $('bWarn').textContent = 'We placed the job pin from your address (see below). Check it, then tap the button again.'; return; }
+    }
     st.lastAddr = b.job_address;
     const phone = tel10($('bPhone').value);
     if (phone.length != 10) { $('bWarn').textContent = 'Enter your 10-digit mobile number so the worker can reach you.'; return; }

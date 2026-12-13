@@ -93,6 +93,7 @@ h3.sec{font-size:18px;margin:22px 0 10px}
 .err{color:#c2410c;font-size:14px;margin:10px 0 0;min-height:1em}
 :root[data-theme=dark] .err{color:#ff8a5b}
 .quick{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.srch{display:flex;gap:8px;margin-top:10px}.srch .f{flex:1;min-width:0;margin:0}.srch .btn{flex:none}
 dialog{border:0;border-radius:16px;padding:0;width:min(520px,calc(100vw - 24px));background:var(--bg);color:var(--ink)}
 dialog::backdrop{background:#0009}
 .dh{background:#151515;color:#f1efea;padding:14px 20px;display:flex;justify-content:space-between;align-items:center}
@@ -157,6 +158,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none}
       <select id="bSkill" class="f"></select>
       <label for="bAddr">Address or landmark for the worker</label>
       <input id="bAddr" class="f" maxlength="200" autocomplete="street-address" placeholder="Flat 302, Sai Residency, near Image Hospital">
+      <div class="quick"><button type="button" class="btn g" data-act="baddr">Find this address on the map</button><button type="button" class="btn g" data-act="bgps">Use my current location</button></div>
       <p class="note" id="bWhere"></p>
       <label for="bPhone">Your mobile number (shared only after the worker accepts)</label>
       <input id="bPhone" class="f" type="tel" inputmode="tel" autocomplete="tel" placeholder="98765 43210">

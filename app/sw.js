@@ -1,6 +1,6 @@
 // Service worker: lets phones install NearHire as an app.
 // It always uses the network (so you never see old code), and only falls back to the saved copy when offline.
-const CACHE = 'nearhire-v3';
+const CACHE = 'nearhire-v4';
 const FILES = ['./', './index.html', './app.js', './config.js', './manifest.json', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
