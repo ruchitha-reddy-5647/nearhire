@@ -392,50 +392,91 @@ function drawFindMap() {
   if (!m.fitted) { m.map.fitBounds(ring.getBounds(), { padding:[10, 10] }); m.fitted = true; }
 }
 
-// Booking card map: job location, the worker, and a dotted line between them
+/* Road routes from OSRM (free open-source routing on OpenStreetMap roads, no key).
+   Each route is fetched once and remembered; if the service is down we fall back to a straight dotted line. */
+const routes = {};
+const TRAFFIC = 1.5; // OSRM assumes empty roads; city traffic is slower
+function route(a, b) {
+  const k = [a[0], a[1], b[0], b[1]].map(x => (+x).toFixed(4)).join(',');
+  if (!routes[k]) {
+    const o = routes[k] = { r:null };
+    o.p = fetch(`https://router.project-osrm.org/route/v1/driving/${a[1]},${a[0]};${b[1]},${b[0]}?overview=full&geometries=geojson`)
+      .then(res => res.json())
+      .then(j => { const x = j.routes && j.routes[0]; if (!x) return null; return o.r = { pts: x.geometry.coordinates.map(c => [c[1], c[0]]), km: x.distance / 1000, min: x.duration / 60 * TRAFFIC }; })
+      .catch(() => null)
+      .then(r => { if (r && (st.view == 'mine' || st.view == 'jobs') && !formOpen() && !$('dlg').open) render(); return r; });
+  }
+  return routes[k];
+}
+// The point a fraction f (0 to 1) of the way along a route
+function along(pts, f) {
+  const seg = []; let tot = 0;
+  for (let i = 1; i < pts.length; i++) { const d = km({ lat:pts[i - 1][0], lng:pts[i - 1][1] }, { lat:pts[i][0], lng:pts[i][1] }); seg.push(d); tot += d; }
+  let t = f * tot;
+  for (let i = 0; i < seg.length; i++) {
+    if (t <= seg[i]) { const g = seg[i] ? t / seg[i] : 0; return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * g, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * g]; }
+    t -= seg[i];
+  }
+  return pts[pts.length - 1];
+}
+
+// Booking card map: job location, the worker, and the road route between them
 function drawBookingMaps() {
   st.bk.forEach(b => {
     if (!$('bmap-' + b.id)) return;
     const m = useMap('bmap-' + b.id, 'b' + b.id, '260px'); if (!m) return;
     m.layer.clearLayers();
-    const w = workerById(b.worker_id) || {}, pts = [], live = b.worker_lat != null;
-    if (b.job_lat != null) { pts.push([b.job_lat, b.job_lng]); L.marker(pts[0], { icon: pin('Job', '#ff5a1f', 'you') }).addTo(m.layer).bindTooltip(b.job_address || 'Job location'); }
+    const w = workerById(b.worker_id) || {}, live = b.worker_lat != null;
+    const job = b.job_lat != null ? [b.job_lat, b.job_lng] : null;
     const wp = live ? [b.worker_lat, b.worker_lng] : (w.lat != null ? [w.lat, w.lng] : null);
-    if (wp) { pts.push(wp); L.marker(wp, { icon: pin(initials(w.name), color(w.sector), live && b.tracking ? 'live' : '') }).addTo(m.layer).bindTooltip(live ? (b.tracking ? 'Live location' : 'Last shared location') : 'Usual work area'); }
-    if (pts.length == 2) L.polyline(pts, { color:'#151515', weight:2, dashArray:'6 6' }).addTo(m.layer);
-    if (pts.length && (!m.fitted || b.tracking)) { m.map.fitBounds(pts, { padding:[40, 40], maxZoom:15, animate:false }); m.fitted = true; }
+    let fit = [job, wp].filter(Boolean);
+    if (job && wp) {
+      const r = route(wp, job).r;
+      if (r) { L.polyline(r.pts, { color:'#ff5a1f', weight:5, opacity:.9 }).addTo(m.layer); fit = r.pts; }
+      else L.polyline([wp, job], { color:'#151515', weight:2, dashArray:'6 6' }).addTo(m.layer);
+    }
+    if (job) L.marker(job, { icon: pin('Job', '#ff5a1f', 'you') }).addTo(m.layer).bindTooltip(b.job_address || 'Job location');
+    if (wp) L.marker(wp, { icon: pin(initials(w.name), color(w.sector), live && b.tracking ? 'live' : '') }).addTo(m.layer).bindTooltip(live ? (b.tracking ? 'Live location' : 'Last shared location') : 'Usual work area');
+    if (fit.length && (!m.fitted || b.tracking)) { m.map.fitBounds(fit, { padding:[30, 30], maxZoom:16, animate:false }); m.fitted = true; }
   });
 }
 
-// "Suresh is 2.1 km away · about 7 min" for the customer
+// "Suresh is 2.1 km away by road · about 7 min" for the customer
 function tripLine(b, w) {
   if (b.worker_lat == null || b.job_lat == null) return '';
-  const d = km({ lat:b.worker_lat, lng:b.worker_lng }, { lat:b.job_lat, lng:b.job_lng }), first = String(w.name || 'Worker').split(' ')[0];
+  const wp = [b.worker_lat, b.worker_lng], job = [b.job_lat, b.job_lng];
+  const straight = km({ lat:wp[0], lng:wp[1] }, { lat:job[0], lng:job[1] }), first = String(w.name || 'Worker').split(' ')[0];
+  const r = straight >= 0.15 ? route(wp, job).r : null;
+  const d = r ? r.km : straight, how = r ? ' by road' : '';
+  const eta = Math.max(1, Math.round(r ? r.min : straight / 20 * 60)); // fallback: about 20 km/h in city traffic
   const ago = b.worker_loc_at ? Math.max(0, Math.round((Date.now() - new Date(b.worker_loc_at)) / 1000)) : null;
   const when = ago == null ? '' : ago < 60 ? ` · updated ${ago} s ago` : ` · updated ${Math.round(ago / 60)} min ago`;
-  const self = w.self, eta = Math.max(1, Math.round(d / 20 * 60)); // about 20 km/h in city traffic
-  if (d < 0.15) return `<p class="trip">${self ? 'You have arrived' : esc(first) + ' has arrived'}${when}</p>`;
-  if (!b.tracking) return `<p class="trip off">Last shared location: ${d.toFixed(1)} km from the job${when}</p>`;
+  const self = w.self;
+  if (straight < 0.15) return `<p class="trip">${self ? 'You have arrived' : esc(first) + ' has arrived'}${when}</p>`;
+  if (!b.tracking) return `<p class="trip off">Last shared location: ${d.toFixed(1)} km${how} from the job${when}</p>`;
   return self
-    ? `<p class="trip">Sharing live location: <b>${d.toFixed(1)} km</b> to the job, about <b>${eta} min</b>${when}</p>`
-    : `<p class="trip">${esc(first)} is on the way: <b>${d.toFixed(1)} km</b> away, about <b>${eta} min</b>${when}</p>`;
+    ? `<p class="trip">Sharing live location: <b>${d.toFixed(1)} km</b>${how} to the job, about <b>${eta} min</b>${when}</p>`
+    : `<p class="trip">${esc(first)} is on the way: <b>${d.toFixed(1)} km</b>${how}, about <b>${eta} min</b>${when}</p>`;
 }
 
 /* Worker trip: share live location (real GPS) or a simulated drive for the demo */
-function startTrip(b, simulate) {
+async function startTrip(b, simulate) {
   stopTrip(false);
   // Live mode: the realtime feed redraws both screens. Demo mode: redraw this screen ourselves.
   const send = (lat, lng) => api.update(b.id, { worker_lat:lat, worker_lng:lng, worker_loc_at:new Date().toISOString(), tracking:true })
     .then(() => { if (!LIVE && !formOpen()) refresh(); }).catch(e => toast(msg(e)));
   if (simulate) {
     const w = myWorker() || HOME, to = b.job_lat != null ? [b.job_lat, b.job_lng] : [HOME.lat, HOME.lng], from = [w.lat, w.lng];
-    let i = 0; const n = 12;
+    toast('Finding the road route…');
+    const r = await route(from, to).p;               // drive along real roads if we have a route
+    const path = r ? r.pts : [from, to];
+    let i = 0; const n = 15;
     const tick = () => {
-      const f = i / n; send(from[0] + (to[0] - from[0]) * f, from[1] + (to[1] - from[1]) * f);
+      const p = along(path, i / n); send(p[0], p[1]);
       if (i++ >= n) { stopTrip(false); toast('Arrived at the job (simulated trip)'); }
     };
     st.trip = { id:b.id, timer:setInterval(tick, 4000) }; tick();
-    toast('Simulated trip started: your pin moves to the job over about 50 seconds');
+    toast(`Simulated trip started: ${r ? r.km.toFixed(1) + ' km by road, ' : ''}your pin reaches the job in about 1 minute`);
   } else {
     if (!navigator.geolocation) return toast('Location is not available on this device. Try the simulated trip.');
     let last = 0;

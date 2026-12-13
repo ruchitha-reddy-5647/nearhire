@@ -26,7 +26,7 @@ Daily-wage and skilled workers (electricians, plumbers, cooks, cleaners, masonsâ
 **Map and live tracking**
 - A map shows nearby workers; the customer pins the exact job location and adds an address
 - Workers get one-tap Google Maps directions to the job
-- The worker taps "Start trip" and the customer watches them approach live, with distance and arrival time
+- The worker taps "Start trip" and the customer watches them approach live along the real road route (OSRM), with road distance and arrival time
 
 **Installable:** add NearHire to your phone's home screen like a normal app.
 
