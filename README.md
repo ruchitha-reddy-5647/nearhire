@@ -24,7 +24,8 @@ Daily-wage and skilled workers (electricians, plumbers, cooks, cleaners, masonsâ
 - The customer marks the job done and can optionally give a **1â€“5 star rating and review**, which updates the worker's rating
 
 **Map and live tracking**
-- A map shows nearby workers; the customer pins the exact job location and adds an address
+- A map shows nearby workers; the customer sets the job location by **typing an address or landmark** (e.g. "Flat 302, Sai Residency, near Cyber Towers"), using their **current location**, or tapping the map
+- If the customer never places the pin, the written address is looked up before booking and shown for a quick check (Esri geocoding, with Photon and OpenStreetMap Nominatim as fallbacks)
 - Workers get one-tap Google Maps directions to the job
 - The worker taps "Start trip" and the customer watches them approach live along the real road route (OSRM), with road distance and arrival time
 
